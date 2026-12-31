@@ -218,7 +218,7 @@ struct Bridge::Impl {
             for(const auto& kv:items) if(kv.second.kind==Kind::request&&kv.second.host==e.request) {
                 if(!items.count(kv.second.session))break;
                 require(events.size()<128,Error::internal);
-                events.push_back({kv.first,kv.second.session,kv.second.context,kv.second.callback,e.status});
+                events.push_back({kv.first,kv.second.session,kv.second.context,profile.completion_mask?kv.second.callback:0,e.status});
                 break;
             }
         }

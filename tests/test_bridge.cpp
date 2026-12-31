@@ -187,7 +187,12 @@ int main(int argc,char**argv){
     q.ok(0xcc,{q.ses});assert(q.bridge.take_completions().empty());q.ok(0xca);
     pass("measured connection-first closure; child remains valid until explicit close");
     q.ok(0xc9,{0,0});auto qs2=q.ok(0xcb,{0,1,0,0,0});assert(qs2==0x4060);
-    q.ok(0xcc,{qs2});q.ok(0xca);pass("guest arena slot not reused across startup/shutdown");
+    q.ses=qs2;q.ok(0xce,{qs2,0x8000,0xffffffffu,0});
+    q.conn=q.ok(0xcd,{qs2,q.mem.text(0x200,parts.host),port,0});
+    auto network=q.req("GET","/denied");q.send(network);auto terminal=q.wait(network);
+    assert(terminal.status.http_status==401&&terminal.callback_address==0);
+    assert(!q.bridge.pre_send_close_registration(network,0x8000,0xffffffffu));
+    q.ok(0xcc,{qs2});q.ok(0xca);pass("no slot reuse or unverified network callback; actual 401 retained");
     Fixture exhausted(reg,0x5000,1);exhausted.ok(0xc9,{0,0});
     auto single=exhausted.ok(0xcb,{0,1,0,0,0});
     exhausted.ok(0xcc,{single});exhausted.fail(0xcb,Error::internal,{0,1,0,0,0});exhausted.ok(0xca);

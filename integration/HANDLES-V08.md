@@ -41,7 +41,10 @@ Implemented:
   authentication notifications are synthesized.
 - Guest function invocation is still gated, not scheduled from the exports.
   Registration and querying alone do not verify guest code or FUT access.
-  The legacy synthetic host-only completion test remains separate.
+  The legacy synthetic host-only completion test remains separate. In the
+  registration profile, terminal transport mailbox entries always expose
+  callback address zero, even with an all-status mask, preventing accidental
+  interpretation as verified network callback events.
 
 Scope: profile.status_callback_registration defaults false; SDK attach must
 explicitly enable it, own the thread and memory, and choose an exact
