@@ -55,3 +55,36 @@ jobs:
           & $tool.FullName --help
           if ($LASTEXITCODE -ne 0) { throw 'Host generator invocation failed' }
           Write-Host 'Public host tool started. No game input, recompilation or title link attempted.'
+      - name: Package verified public SDK host tool and provenance
+        shell: pwsh
+        run: |
+          $tool = Get-ChildItem sdk-host-build -Recurse -Filter rexglue.exe | Select-Object -First 1
+          if (!$tool) { throw 'Missing host generator executable' }
+          New-Item -ItemType Directory -Path sdk-host-artifact | Out-Null
+          Copy-Item $tool.FullName sdk-host-artifact/rexglue.exe
+          Get-ChildItem $tool.DirectoryName -Filter '*.dll' -File | Copy-Item -Destination sdk-host-artifact
+          Copy-Item public-port/sdk/LICENSE sdk-host-artifact/SDK-LICENSE.txt
+          Copy-Item public-port/LICENSE sdk-host-artifact/PORT-LICENSE.txt
+          Copy-Item public-port/THIRD_PARTY_NOTICES.md sdk-host-artifact/THIRD_PARTY_NOTICES.md
+          $pin = (git -C public-port rev-parse HEAD).Trim()
+          if ($pin -ne '8695245484c6520319bf0694491c223954b60bee') { throw 'Unexpected SDK source revision' }
+          $manifest = [ordered]@{
+            upstream = 'https://github.com/Spawnn-7/FIFA-16-nx'
+            upstream_revision = $pin
+            integration = 'https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge'
+            integration_revision = $env:GITHUB_SHA
+            workflow_run = $env:GITHUB_RUN_ID
+            scope = 'Public SDK host tool only; no title input or executable. Windows build environment dependencies may still be required.'
+          }
+          $manifest | ConvertTo-Json | Set-Content sdk-host-artifact/provenance.json
+          Get-ChildItem sdk-host-artifact -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content sdk-host-artifact/SHA256SUMS.txt
+          & (Resolve-Path sdk-host-artifact/rexglue.exe).Path --help
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged host generator invocation failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rexglue-public-sdk-windows
+          path: sdk-host-artifact/
+          if-no-files-found: error
+          retention-days: 7
