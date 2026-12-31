@@ -1,6 +1,6 @@
 ordinal,export,argument_count_candidate,arguments,return_width_candidate,public_reference,status
 0xc9,NetDll_XHttpStartup,3,caller; reserved; parameters_ptr,32-bit,Rust; Canary,candidate_not_guest_validated
-0xca,NetDll_XHttpShutdown,1,caller,32-bit,Rust; Edge,candidate_not_guest_validated
+0xca,NetDll_XHttpShutdown,1,caller,conflicting void vs 32-bit,Xenon Forge main; Edge,return_contract_conflict_not_guest_validated
 0xcb,NetDll_XHttpOpen,6,caller; agent_ptr; access; proxy_ptr; bypass_ptr; flags,32-bit,Rust; Canary,candidate_not_guest_validated
 0xcc,NetDll_XHttpCloseHandle,2,caller; handle,32-bit,Rust,candidate_not_guest_validated
 0xcd,NetDll_XHttpConnect,5,caller; session; server_ptr; port; flags,32-bit,Rust; Canary,candidate_not_guest_validated

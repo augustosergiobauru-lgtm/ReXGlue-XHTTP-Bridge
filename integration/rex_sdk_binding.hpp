@@ -1,5 +1,6 @@
 #pragma once
 #include "xhttp_bridge.hpp"
+#include "sdk_callback_gate.hpp"
 namespace rex_xhttp::sdk {
 // Explicit host-only opt-in. Not called automatically or by an XAM import.
 // Caller must ensure title lifetime, bound current guest thread, and a permitted
@@ -7,4 +8,8 @@ namespace rex_xhttp::sdk {
 // Callback dispatch is disabled even if requested by a profile.
 bool attach(Profile profile) noexcept;
 void detach() noexcept;
+// Host-only bridge to ReXGlue's real trap dispatcher. Not called by XHTTP
+// or enabled for TU2. Caller must supply externally verified metadata and
+// keep the title, registered function and guest stack alive during execution.
+CallbackResult dispatch_verified_callback(const CallbackContract&, const CallbackInvocation&) noexcept;
 }

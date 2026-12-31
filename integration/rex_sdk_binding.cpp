@@ -9,6 +9,8 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/thread_state.h>
 #include <memory>
+#include <limits>
+#include <rex/system/function_dispatcher.h>
 
 #if !defined(REX_XHTTP_EXPERIMENTAL_BINDING)
 #error Build this file only with the opt-in integration flag.
@@ -58,6 +60,8 @@ thread_local std::unique_ptr<Bridge> binding;
 thread_local rex::system::XThread* owner=nullptr;
 thread_local rex::runtime::ThreadState* thread_state=nullptr;
 thread_local rex::memory::Memory* owner_memory=nullptr;
+thread_local bool in_export=false;
+thread_local CallbackGate callback_gate;
 void fail(PPCContext& ctx,Word code) noexcept {
     ctx.r3.u64=0;
     if(rex::system::XThread::Current())rex::system::XThread::SetLastError(code);
@@ -68,6 +72,9 @@ void call(Word ordinal,PPCContext& ctx,std::uint8_t* base) noexcept {
     if(!current||!ts||!binding||current!=owner||ts!=thread_state){fail(ctx,50);return;}
     auto* ks=rex::system::kernel_state();
     if(!ks||!ks->memory()||ks->memory()!=owner_memory||base!=owner_memory->virtual_membase()){fail(ctx,998);return;}
+    if(in_export){fail(ctx,50);return;}
+    struct ExportGuard { ~ExportGuard(){in_export=false;} } export_guard;
+    in_export=true;
     Api api{*owner_memory};
     // The lease is destroyed before updating the thread's last error.
     Result result;
@@ -92,6 +99,50 @@ bool attach(Profile profile) noexcept {
 void detach() noexcept {
     binding.reset();owner=nullptr;thread_state=nullptr;owner_memory=nullptr;
 }
+CallbackResult dispatch_verified_callback(const CallbackContract& contract,
+                                          const CallbackInvocation& invocation) noexcept {
+    struct Backend {
+        bool owns_current_thread() const {
+            auto* ks=rex::system::kernel_state();
+            return !in_export&&binding&&owner&&thread_state&&owner_memory&&ks&&
+                   ks->memory()==owner_memory&&rex::system::XThread::Current()==owner&&
+                   rex::runtime::ThreadState::Get()==thread_state&&
+                   thread_state->context()&&ks->function_dispatcher()&&
+                   ks->function_dispatcher()->memory()==owner_memory;
+        }
+        bool registered_function(Word address) const {
+            return rex::system::kernel_state()->function_dispatcher()->GetFunction(address)!=nullptr;
+        }
+        bool stack_ready(std::size_t count) const {
+            // ExecuteTrap's internal call subtracts 176 bytes from guest r1.
+            // Only a host-verified reserve is checked; this is not a proof of
+            // the guest function's stack depth. The title must pin lifetime.
+            auto sp=thread_state->context()->r1.u64;
+            if(sp>std::numeric_limits<Word>::max()||sp<count||(sp&15u))return false;
+            Api api{*owner_memory};
+            ScopedMemory<Api> memory(api);
+            auto start=Word(sp-count);
+            return memory.writable(start,count);
+            // The temporary heap lease ends before entering guest code.
+        }
+        std::uint64_t execute_trap(Word address,std::uint64_t* args,std::size_t count) const {
+            auto* ts=thread_state;
+            auto* ctx=ts->context();
+            PPCContext saved=*ctx;
+            try{
+                return rex::system::kernel_state()->function_dispatcher()->ExecuteTrap(ts,address,args,count);
+            }catch(...){
+                // ExecuteTrap normally restores PPCContext itself. Preserve
+                // context on C++ unwinding too; cannot catch guest fatal exits.
+                *ctx=saved;ctx->fpscr.restoreGuestBits(saved.fpscr.csr);
+                rex::runtime::ThreadState::Bind(ts);
+                throw;
+            }
+        }
+    } backend;
+    return callback_gate.dispatch(contract,invocation,backend);
+}
+
 }
 // No registration of SetStatusCallback, SetCredentials, QueryAuthSchemes,
 // XAUTH, licensing, or sign-in exports. Other original stubs remain unchanged.
