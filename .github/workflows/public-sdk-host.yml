@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - .github/workflows/public-sdk-host.yml
+      - integration/prepare-public-ffmpeg.py
 permissions:
   contents: read
 jobs:

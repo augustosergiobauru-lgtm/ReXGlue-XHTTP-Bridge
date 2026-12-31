@@ -16,7 +16,20 @@ BLOBS = {
     "config_windows_x86_64.h": "bdd54a2aedccb7a36de8271831e79e78b1f1a758",
     "config_linux_x86_64.h": "d251076f36d0393d322c4fdc43ef09da450de5b1",
     "config_masseffect_wmv3.h": "bdd92079e4a01ba3cdf657e69ed6173476f08c2e",
+    "RELEASE": "f21705d0f255c737e080d73e22ad53fff87c571e",
+    "ffbuild/version.sh": "9d1e69a121983411dae7d0e07354a0119028cd22",
 }
+
+def render_version(release, generator):
+    # Mirror the vendored version.sh header format, with explicitly labelled
+    # vendored revision instead of accidentally describing the parent git repo.
+    if release.strip() != "4.4" or 'NEW_REVISION="#define FFMPEG_VERSION' not in generator:
+        raise ValueError("unexpected vendored FFmpeg version source")
+    version = f"{release.strip()}-vendored-{PIN[:12]}"
+    return ("/* Generated from the pinned FFmpeg RELEASE and vendor revision. */\n"
+            "#ifndef AVUTIL_FFVERSION_H\n#define AVUTIL_FFVERSION_H\n"
+            f'#define FFMPEG_VERSION "{version}"\n'
+            "#endif /* AVUTIL_FFVERSION_H */\n")
 
 def render(platform, config, configure):
     if platform not in ("windows", "linux"):
@@ -62,14 +75,18 @@ def prepare(root, platform):
     config, configure = verified(name), verified("configure")
     verified("config_masseffect_wmv3.h")
     private, public = render(platform, config, configure)
-    targets = {ffmpeg/"config.h": private, ffmpeg/"libavutil/avconfig.h": public}
+    if (ffmpeg / "VERSION").exists():
+        raise ValueError("unexpected FFmpeg VERSION override")
+    version = render_version(verified("RELEASE"), verified("ffbuild/version.sh"))
+    targets = {ffmpeg/"config.h": private, ffmpeg/"libavutil/avconfig.h": public,
+               ffmpeg/"libavutil/ffversion.h": version}
     for path, content in targets.items():
         if path.exists() and path.read_text(encoding="utf-8") != content:
             raise ValueError("refusing to replace existing configuration: " + path.name)
     for path, content in targets.items():
         if not path.exists():
             path.write_text(content, encoding="utf-8", newline="\n")
-    print("Restored two public FFmpeg headers from pinned configuration: " + platform)
+    print("Restored three public FFmpeg headers from pinned configuration: " + platform)
     print("AV_HAVE_BIGENDIAN=0; AV_HAVE_FAST_UNALIGNED=1. Fork codec overlay preserved.")
 
 if __name__ == "__main__":
