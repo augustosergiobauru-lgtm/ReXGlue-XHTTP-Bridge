@@ -1,0 +1,246 @@
+#include "xhttp_bridge.hpp"
+#include <algorithm>
+#include <limits>
+#include <stdexcept>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+
+namespace rex_xhttp {
+namespace {
+using rex_http::State;
+struct Failure { Error error; int transport = 0; };
+void require(bool condition, Error error = Error::invalid_argument) {
+    if (!condition) throw Failure{error};
+}
+void range(GuestMemory& m, Word a, std::size_t n, bool write = false) {
+    if (!n) return;
+    const auto cap = std::uint64_t(std::numeric_limits<Word>::max()) + 1;
+    require(a != 0 && n <= cap - a && (write ? m.writable(a,n) : m.readable(a,n)), Error::invalid_memory);
+}
+std::string bytes(GuestMemory& m, Word a, std::size_t n) {
+    range(m,a,n);
+    std::string v(n,'\0');
+    if(n) m.read(a,v.data(),n);
+    return v;
+}
+std::string cstr(GuestMemory& m, Word a, std::size_t max) {
+    require(a != 0, Error::invalid_memory);
+    std::string v;
+    for(std::size_t n=0;n<max;++n) {
+        require(n<=std::numeric_limits<Word>::max()-a, Error::invalid_memory);
+        char c; range(m,a+Word(n),1);m.read(a+Word(n),&c,1);
+        if(!c) return v;
+        v.push_back(c);
+    }
+    throw Failure{Error::invalid_memory};
+}
+Word get32(GuestMemory& m, Word a) {
+    auto data=bytes(m,a,4);
+    Word out=0;for(unsigned char c:data)out=(out<<8)|c;return out;
+}
+void put32(GuestMemory& m, Word a, Word v) {
+    range(m,a,4,true);
+    std::uint8_t data[4]={std::uint8_t(v>>24),std::uint8_t(v>>16),std::uint8_t(v>>8),std::uint8_t(v)};
+    m.write(a,data,4);
+}
+bool overlap(Word a,std::size_t n,Word b,std::size_t k) {
+    return n&&k&&std::uint64_t(a)<std::uint64_t(b)+k&&std::uint64_t(b)<std::uint64_t(a)+n;
+}
+std::vector<std::pair<std::string,std::string>> parse_headers(const std::string& raw) {
+    std::vector<std::pair<std::string,std::string>> out;
+    require(raw.find('\0')==std::string::npos);
+    for(std::size_t pos=0;pos<raw.size();) {
+        auto end=raw.find("\r\n",pos);
+        auto ln=raw.substr(pos,end==std::string::npos?end:end-pos);
+        if(ln.empty()) { require(end!=std::string::npos&&end+2==raw.size());break; }
+        auto colon=ln.find(':');require(colon!=std::string::npos&&colon>0);
+        auto start=colon+1;while(start<ln.size()&&(ln[start]==' '||ln[start]=='\t'))++start;
+        out.emplace_back(ln.substr(0,colon),ln.substr(start));
+        if(end==std::string::npos)break;
+        pos=end+2;
+    }
+    return out;
+}
+}
+struct Bridge::Impl {
+    enum class Kind { session, connection, request };
+    struct Item {
+        Kind kind;
+        rex_http::Handle host;
+        Word parent;
+        Word session;
+        Word context=0;
+        bool submitted=false;
+        Word callback=0;
+        std::string agent;
+    };
+    Profile profile;
+    rex_http::Runtime http;
+    std::thread::id owner=std::this_thread::get_id();
+    std::unordered_map<Word,Item> items;
+    std::vector<Completion> events;
+    Word next=1;
+    bool started=false;
+    rex_http::UrlParts allowed;
+    explicit Impl(Profile p):profile(std::move(p)) {
+        if(profile.enabled){
+            allowed=rex_http::Runtime::parse_https_url(profile.allowed_origin);
+            if(allowed.path!="/"||!allowed.query.empty())throw std::invalid_argument("expected HTTPS origin");
+        }
+    }
+    Word add(Kind kind, rex_http::Handle h, Word parent, Word session){
+        require(next!=0 && next!=std::numeric_limits<Word>::max(), Error::internal);
+        auto id=next++;
+        try{items.emplace(id,Item{kind,h,parent,kind==Kind::session?id:session,0,false,0,{}});}
+        catch(...){http.close(h);throw;}
+        return id;
+    }
+    Item& get(Word id,Kind kind){
+        auto it=items.find(id);require(it!=items.end()&&it->second.kind==kind,Error::invalid_handle);return it->second;
+    }
+    void close(Word id) {
+        auto it=items.find(id);require(it!=items.end(),Error::invalid_handle);
+        std::vector<Word> children;
+        for(const auto& entry:items)if(entry.second.parent==id)children.push_back(entry.first);
+        for(auto child:children)close(child);
+        http.close(it->second.host);
+        items.erase(id);
+        events.erase(std::remove_if(events.begin(),events.end(),[&](const Completion& e){return e.request==id;}),events.end());
+        // Remove terminal notices from handles explicitly closed.
+        harvest();
+    }
+    void harvest() {
+        for(const auto& e:http.take_events()) {
+            for(const auto& kv:items) if(kv.second.kind==Kind::request&&kv.second.host==e.request) {
+                require(events.size()<128,Error::internal);
+                events.push_back({kv.first,kv.second.session,kv.second.context,kv.second.callback,e.status});
+                break;
+            }
+        }
+    }
+    void shutdown(){
+        std::vector<Word> roots;for(const auto& entry:items)if(entry.second.kind==Kind::session)roots.push_back(entry.first);
+        for(auto h:roots)close(h);
+        events.clear();started=false;
+    }
+    rex_http::Status status(Item& i) {
+        auto s=http.status(i.host);
+        if(s.state==State::failed||s.state==State::cancelled)throw Failure{Error::transport_failure,s.transport_error};
+        return s;
+    }
+    Word run(Word ordinal,Registers& regs,GuestMemory& m) {
+        auto a=[&](unsigned i){return Word(regs[3+i]);};
+        require(profile.enabled,Error::unsupported);
+        require(ordinal>=0xc9&&ordinal<=0xe0,Error::unsupported);
+        require(a(0)==profile.caller,Error::unsupported);
+        if(ordinal==0xc9) { // Startup: supported only reserved-zero form.
+            require(!started,Error::invalid_argument);require(!a(1)&&!a(2),Error::unsupported);started=true;return 1;
+        }
+        require(started,Error::not_ready);
+        switch(ordinal){
+        case 0xca: shutdown();return 1;
+        case 0xcb: { // Open (direct only, bounded guest string)
+            require(a(2)==profile.direct_access&&!a(3)&&!a(4)&&!a(5),Error::unsupported);
+            // The underlying poll is global; reject a second session rather
+            // than pretending DoWork has per-session scheduling semantics.
+            require(std::none_of(items.begin(),items.end(),[](const auto& e){return e.second.kind==Kind::session;}),Error::unsupported);
+            auto agent=a(1)?cstr(m,a(1),1024):std::string{};
+            require(std::none_of(agent.begin(),agent.end(),[](unsigned char c){return c<32||c==127;}));
+            auto id=add(Kind::session,http.open_session(profile.tls),0,0);
+            items.at(id).agent=std::move(agent);return id;
+        }
+        case 0xcc: close(a(1));return 1;
+        case 0xcd: { // Connect; exact allowed destination, never redirect.
+            auto& s=get(a(1),Kind::session);auto h=cstr(m,a(2),1024);
+            require(a(4)==0&&a(3)>0&&a(3)<=65535,Error::unsupported);
+            auto port=allowed.port.empty()?443UL:std::stoul(allowed.port);
+            require(h==allowed.host&&a(3)==port,Error::unsupported);
+            return add(Kind::connection,http.connect(s.host,profile.allowed_origin),a(1),a(1));
+        }
+        case 0xce: { // Experimental completion notification registration.
+            auto& r=get(a(1),Kind::request);
+            require(profile.completion_mask!=0&&a(3)==profile.completion_mask&&!a(4)&&!r.submitted,Error::unsupported);
+            require(!a(2)||m.executable(a(2)),Error::invalid_memory);
+            auto previous=r.callback;r.callback=a(2);return previous;
+        }
+        case 0xcf: { // OpenRequest: explicit HTTPS only.
+            auto& c=get(a(1),Kind::connection);
+            require(!a(4)&&!a(5)&&!a(6)&&a(7)==profile.secure_request_flag,Error::unsupported);
+            auto method=cstr(m,a(2),32),path=cstr(m,a(3),8192);
+            return add(Kind::request,http.open_request(c.host,method,path),a(1),c.session);
+        }
+        case 0xd1: { // SendRequest: complete body only, copies guest buffers.
+            auto& r=get(a(1),Kind::request);
+            require(!r.submitted,Error::invalid_argument);
+            require(a(5)==a(6)&&a(5)<=1024*1024,Error::unsupported);
+            require(a(3)<=65536||a(3)==0xffffffffu,Error::invalid_argument);
+            if(!a(2))require(a(3)==0,Error::invalid_memory);
+            auto raw=a(3)==0xffffffffu?cstr(m,a(2),65536):bytes(m,a(2),a(3));
+            auto hs=parse_headers(raw);auto body=bytes(m,a(4),a(5));
+            // Build failure invalidates this request to avoid a partial retry.
+            try{
+                bool has_agent=false;
+                for(const auto& h:hs){
+                    auto key=h.first;
+                    for(char& c:key)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+                    if(key=="user-agent")has_agent=true;
+                    http.add_header(r.host,h.first,h.second);
+                }
+                const auto& agent=get(r.session,Kind::session).agent;
+                if(!has_agent&&!agent.empty())http.add_header(r.host,"User-Agent",agent);
+                if(!body.empty())http.write(r.host,body.data(),body.size());
+                r.context=a(7);http.send(r.host);r.submitted=true;
+            }catch(...){close(a(1));throw;}
+            return 1; // Accepted transport submission, not HTTP/auth success.
+        }
+        case 0xd2: { // ReceiveResponse: only terminal response, no busy wait.
+            auto& r=get(a(1),Kind::request);require(!a(2),Error::unsupported);
+            require(status(r).state==State::completed,Error::not_ready);return 1;
+        }
+        case 0xd3: { // Numeric status only, experimental option value.
+            auto& r=get(a(1),Kind::request);
+            require(a(2)==profile.numeric_status_query&&!a(3)&&!a(6),Error::unsupported);
+            auto s=status(r);require(s.state==State::completed,Error::not_ready);
+            range(m,a(5),4,true);auto len=get32(m,a(5));
+            if(len<4){put32(m,a(5),4);throw Failure{Error::invalid_argument};}
+            range(m,a(4),4,true);require(!overlap(a(4),4,a(5),4),Error::invalid_memory);
+            put32(m,a(4),Word(s.http_status));put32(m,a(5),4);return 1;
+        }
+        case 0xd4: { // ReadData: complete response only; validate both writes first.
+            auto& r=get(a(1),Kind::request);
+            require(status(r).state==State::completed,Error::not_ready);
+            require(a(3)<=1024*1024);
+            range(m,a(4),4,true);range(m,a(2),a(3),true);
+            require(!overlap(a(2),a(3),a(4),4),Error::invalid_memory);
+            auto data=http.read(r.host,a(3));
+            if(!data.empty())m.write(a(2),data.data(),data.size());
+            put32(m,a(4),Word(data.size()));return 1;
+        }
+        case 0xd8: { // DoWork; host event mailbox retains actual terminal status.
+            get(a(1),Kind::session);require(a(2)<=1000,Error::unsupported);
+            http.poll(int(a(2)));harvest();return 1;
+        }
+        // All other unconfirmed semantics fail closed.
+        default: throw Failure{Error::unsupported};
+        }
+    }
+};
+Bridge::Bridge(Profile p):impl_(std::make_unique<Impl>(std::move(p))){}
+Bridge::~Bridge()=default;
+Result Bridge::dispatch(Word ordinal,Registers& r,GuestMemory& m) noexcept {
+    Result result;
+    try{
+        require(impl_->owner==std::this_thread::get_id(),Error::wrong_thread);
+        result.value=impl_->run(ordinal,r,m);
+    }catch(const Failure& e){result.error=e.error;result.transport_error=e.transport;}
+    catch(const std::invalid_argument&){result.error=Error::invalid_argument;}
+    catch(...){result.error=Error::internal;}
+    r[3]=result.value;
+    return result;
+}
+std::vector<Completion> Bridge::take_completions(){
+    if(impl_->owner!=std::this_thread::get_id())throw std::logic_error("wrong owner thread");
+    std::vector<Completion> out;out.swap(impl_->events);return out;
+}
+}

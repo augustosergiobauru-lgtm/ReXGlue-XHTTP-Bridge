@@ -1,0 +1,2 @@
+Missing: /opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++
+Exit code: 2
