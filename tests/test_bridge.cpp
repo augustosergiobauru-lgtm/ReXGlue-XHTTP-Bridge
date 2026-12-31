@@ -229,6 +229,69 @@ int main(int argc,char**argv){
     assert(nstatus.status.http_status==401&&nstatus.context==0x4300&&nstatus.callback_address==0);
     assert(nf.ok(0xcc,{nreq})==1);nf.ok(0xca);
     pass("actual 401 and send context kept; no network notification fabricated");
+    // Raw options and incremental upload from the independently controlled HTTPS fixture.
+    Profile stream=nro;stream.streaming_upload=true;stream.unshifted_set_option=true;stream.observe_transport=true;
+    Fixture sf(stream,0x5000,32);sf.ok(0xc9,{0,0});
+    sf.ses=sf.ok(0xcb,{sf.mem.text(0x100,"fixture-client"),1,0,0,0x10000000});
+    sf.conn=sf.ok(0xcd,{sf.ses,sf.mem.text(0x200,parts.host),port,0x800000});
+    auto new_request=[&](const char* method,const char* path){
+        return sf.ok(0xcf,{sf.conn,sf.mem.text(0x300,method),sf.mem.text(0x400,path),0,0,0,0});
+    };
+    auto option=[&](Word h,Word opt,Word ptr,Word size){
+        Registers r{};r[3]=h;r[4]=opt;r[5]=ptr;r[6]=size;
+        return sf.bridge.dispatch(0xd7,r,sf.mem);
+    };
+    auto sh=new_request("POST","/echo");sf.mem.put(0x800,8);
+    assert(option(sh,63,0x800,4).value==1);
+    assert(option(sh,12,0x800,4).error==Error::unsupported);
+    assert(option(sh,89,0x800,4).error==Error::unsupported);
+    assert(option(sh,63,0x800,3).error==Error::invalid_argument);
+    assert(option(sh,63,0,4).error==Error::invalid_memory);
+    sf.mem.put(0x800,0);assert(option(sh,89,0x800,4).value==1);
+    sf.mem.put(0x800,1000);assert(option(sh,6,0x800,4).value==1);
+    sf.mem.put(0x800,0x100);assert(option(sh,63,0x800,4).error==Error::unsupported);
+    pass("raw SetOption BE layout; real keepalive/receive limits, no security options or redirects");
+    Registers sr{};sr[3]=sh;sr[4]=0x8000;sr[5]=0xffffffff;sr[6]=0x4400;
+    assert(sf.bridge.dispatch(0xce,sr,sf.mem).error==Error::none);
+    sf.fail(0xd5,Error::not_ready,{sh,0x900,1,0});
+    sf.mem.text(0x900,"abc");sf.ok(0xd1,{sh,0,0,0x900,3,9,0x4400});
+    for(unsigned i=0;i<4;i++)sf.ok(0xd8,{sf.ses,20});
+    assert(option(sh,63,0x800,4).error==Error::not_ready);
+    sf.fail(0xd5,Error::invalid_argument,{sh,0x900,7,0});
+    sf.fail(0xd5,Error::invalid_memory,{sh,0,3,0});
+    sf.fail(0xd5,Error::invalid_memory,{sh,0x900,3,0x900});
+    sf.mem.text(0x900,"def");sf.ok(0xd5,{sh,0x900,3,0});
+    sf.ok(0xd8,{sf.ses,30});
+    sf.mem.text(0x900,"ghi");sf.ok(0xd5,{sh,0x900,3,0x920});
+    assert(sf.mem.get(0x920)==3);
+    sf.mem.text(0x900,"BAD"); // owned copy survives guest mutation
+    auto sc=sf.wait(sh);assert(sc.status.state==rex_http::State::completed&&sc.status.uploaded_bytes==9);
+    assert(sf.status(sh)==200);sf.ok(0xd4,{sh,0xa00,12,0x920});
+    assert(sf.mem.get(0x920)==9&&std::memcmp(sf.mem.data.data()+0xa00,"abcdefghi",9)==0);
+    sf.fail(0xd5,Error::not_ready,{sh,0x900,1,0});
+    pass("incremental HTTPS WriteData after DoWork, nullable count, exact body and BE output");
+    auto batch=sf.bridge.take_network_observations();assert(!batch.overflow);
+    size_t sent=0;bool headers=false,read=false,done=false;
+    for(auto &e:batch.events){
+        assert(e.request==sh&&e.context==0x4400&&e.callback==0x8000);
+        if(e.kind==ObservationKind::upload_progress)sent+=e.bytes;
+        if(e.kind==ObservationKind::response_headers)headers=e.bytes>0&&e.status.http_status==200;
+        if(e.kind==ObservationKind::read_complete)read=e.bytes==9;
+        if(e.kind==ObservationKind::transport_complete)done=true;
+    }
+    assert(sent==9&&headers&&read&&done);
+    pass("real HTTPS upload, header, response and read observations; no guest callback invoked");
+    auto sdenied=new_request("GET","/denied");sf.send(sdenied);assert(sf.wait(sdenied).status.http_status==401);
+    bool actual401=false;for(auto &e:sf.bridge.take_network_observations().events)
+        if(e.kind==ObservationKind::response_headers&&e.status.http_status==401)actual401=true;
+    assert(actual401);pass("transport observation preserves actual 401");
+    auto slow=new_request("GET","/slow");sf.mem.put(0x800,60);
+    assert(option(slow,6,0x800,4).value==1);sf.send(slow);
+    auto slow_result=sf.wait(slow);assert(slow_result.status.state==rex_http::State::failed);
+    bool transport_error=false;for(auto &e:sf.bridge.take_network_observations().events)
+        if(e.request==slow&&e.kind==ObservationKind::transport_error&&e.status.transport_error!=0)transport_error=true;
+    assert(transport_error);pass("receive inactivity aborts real HTTPS wait and emits actual transport failure");
+    sf.ok(0xcc,{sh});sf.ok(0xcc,{sdenied});sf.ok(0xca);
     Profile invalid=p;invalid.tls.ca_file=argv[3];Fixture u(invalid);u.init(parts.host,port);auto hu=u.req("GET","/ok");u.send(hu);auto eu=u.wait(hu);assert(eu.status.state==rex_http::State::failed&&eu.status.http_status==0);u.fail(0xd2,Error::transport_failure,{hu,0});pass("untrusted CA rejected via bridge");
     Profile mismatch=p;mismatch.allowed_origin="https://127.0.0.1:"+std::to_string(port);Fixture w(mismatch);w.init("127.0.0.1",port);auto hw=w.req("GET","/ok");w.send(hw);auto ew=w.wait(hw);assert(ew.status.state==rex_http::State::failed&&ew.status.http_status==0);w.fail(0xd2,Error::transport_failure,{hw,0});pass("wrong certificate hostname rejected via bridge");
     std::cout<<"ALL BRIDGE TESTS PASSED\n";

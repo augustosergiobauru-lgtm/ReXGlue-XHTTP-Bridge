@@ -127,6 +127,12 @@ bool attach(Profile profile) noexcept {
         return false;
     }
 }
+bool take_network_observations(ObservationBatch& out) noexcept {
+    auto* ks=rex::system::kernel_state();
+    if(!binding||in_export||in_callback||!ks||ks->memory()!=owner_memory||
+       rex::system::XThread::Current()!=owner||rex::runtime::ThreadState::Get()!=thread_state)return false;
+    try{out=binding->take_network_observations();return true;}catch(...){return false;}
+}
 void detach() noexcept {
     // Title owner must detach before memory disposal. Do not free another
     // thread's arena or touch a replaced kernel memory object.
@@ -218,7 +224,9 @@ XHTTP_EXPERIMENTAL_EXPORT(SendRequest,0xd1)
 XHTTP_EXPERIMENTAL_EXPORT(ReceiveResponse,0xd2)
 XHTTP_EXPERIMENTAL_EXPORT(QueryHeaders,0xd3)
 XHTTP_EXPERIMENTAL_EXPORT(ReadData,0xd4)
+XHTTP_EXPERIMENTAL_EXPORT(WriteData,0xd5)
 XHTTP_EXPERIMENTAL_EXPORT(QueryOption,0xd6)
+XHTTP_EXPERIMENTAL_EXPORT(SetOption,0xd7)
 XHTTP_EXPERIMENTAL_EXPORT(DoWork,0xd8)
 XHTTP_EXPERIMENTAL_EXPORT(CrackUrl,0xdc)
 #undef XHTTP_EXPERIMENTAL_EXPORT

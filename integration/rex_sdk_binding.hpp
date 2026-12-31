@@ -11,6 +11,8 @@ namespace rex_xhttp::sdk {
 // not automatic callback dispatch. Explicit title-owner detach is mandatory.
 bool attach(Profile profile) noexcept;
 void detach() noexcept;
+// Drain real host transport observations on the attached owner thread. No guest execution.
+bool take_network_observations(ObservationBatch& out) noexcept;
 // Host-only bridge to ReXGlue's real trap dispatcher. Not called by XHTTP
 // or enabled for TU2. Caller must supply externally verified metadata and
 // keep the title, registered function and guest stack alive during execution.

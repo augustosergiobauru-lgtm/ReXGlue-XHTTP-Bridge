@@ -50,8 +50,21 @@ struct Profile {
     // Some recompilers pass the four guest registration words without
     // inserting a leading caller. The fourth is opaque, not an auth token.
     bool unshifted_status_registration = false;
+    // Independent opt-in for the observed raw SetOption and async WriteData.
+    bool unshifted_set_option = false;
+    bool streaming_upload = false;
+    bool observe_transport = false;
 };
 struct StatusRegistration { Word callback=0, mask=0, auxiliary=0; };
+// Host observations, not guest notification ABI or an authentication result.
+enum class ObservationKind { upload_progress, response_headers, read_complete, transport_complete, transport_error };
+struct NetworkObservation {
+    ObservationKind kind;
+    Word request, context, callback, mask;
+    std::size_t bytes;
+    rex_http::Status status;
+};
+struct ObservationBatch { std::vector<NetworkObservation> events; bool overflow=false; };
 struct CloseRegistration { Word handle=0, callback=0, mask=0; };
 struct Completion {
     Word request;
@@ -74,6 +87,7 @@ public:
     Bridge& operator=(const Bridge&) = delete;
     Result dispatch(Word ordinal, Registers& registers, GuestMemory& memory) noexcept;
     std::vector<Completion> take_completions();
+    ObservationBatch take_network_observations();
     bool get_status_registration(Word handle, StatusRegistration& out) const noexcept;
     // Host-only: a pre-send closing dispatch can only refer to a live,
     // arena-backed handle with the exact registered callback and mask.

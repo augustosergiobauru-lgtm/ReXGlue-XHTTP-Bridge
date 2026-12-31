@@ -22,6 +22,8 @@ struct Status {
     int transport_error = 0;
     std::size_t received_bytes = 0;
     double elapsed_seconds = 0;
+    std::size_t uploaded_bytes = 0;
+    std::size_t received_header_bytes = 0;
 };
 struct Event { Handle request; Status status; };
 struct UrlParts { std::string host, port, path, query; };
@@ -41,6 +43,10 @@ public:
     void add_header(Handle request, const std::string& name, const std::string& value);
     void write(Handle request, const void* data, std::size_t count);
     void set_timeouts(Handle request, long connect_ms, long total_ms);
+    void set_receive_idle_timeout(Handle request, long ms);
+    void set_no_reuse(Handle request);
+    // Known total length, with more bytes supplied by write while active.
+    void send_stream(Handle request, std::size_t total);
     void send(Handle request);
     void poll(int wait_ms = 0);
     Status status(Handle request) const;

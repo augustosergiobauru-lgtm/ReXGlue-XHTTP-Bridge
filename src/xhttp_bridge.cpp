@@ -159,12 +159,16 @@ struct Bridge::Impl {
         Word notify_mask=0;
         Word registration_aux=0;
         std::string agent;
+        Word upload_total=0, upload_accepted=0;
+        std::size_t observed_upload=0;
+        bool observed_terminal=false;
     };
     Profile profile;
     rex_http::Runtime http;
     std::thread::id owner=std::this_thread::get_id();
     std::unordered_map<Word,Item> items;
     std::vector<Completion> events;
+    ObservationBatch observations;
     Word next=1;
     Word arena_base=0, arena_slots=0;
     bool started=false;
@@ -218,9 +222,40 @@ struct Bridge::Impl {
         events.erase(std::remove_if(events.begin(),events.end(),[&](const Completion& e){
             return e.request==id||e.session==id;
         }),events.end());
+        observations.events.erase(std::remove_if(observations.events.begin(),observations.events.end(),[&](const NetworkObservation& e){
+            auto request=items.find(e.request);
+            return e.request==id||request==items.end()||request->second.session==id;
+        }),observations.events.end());
         // Transport cancellation events are drained on DoWork; closed handles
         // cannot match them. Never let an unrelated queue failure invalidate
         // the reported result of this already-committed close.
+    }
+    void observe(ObservationKind kind,Word id,const Item& r,std::size_t count,const rex_http::Status& st) {
+        if(!profile.observe_transport||!items.count(r.session))return;
+        if(observations.events.size()>=256){observations.overflow=true;return;}
+        try{observations.events.push_back({kind,id,r.context,r.callback,r.notify_mask,count,st});}
+        catch(...){observations.overflow=true;}
+    }
+    void sample_transport(){
+        if(!profile.observe_transport)return;
+        for(auto& kv:items){
+            auto& r=kv.second;
+            if(r.kind!=Kind::request||!r.submitted||r.observed_terminal)continue;
+            const auto st=http.status(r.host);
+            if(st.uploaded_bytes>r.observed_upload){
+                observe(ObservationKind::upload_progress,kv.first,r,st.uploaded_bytes-r.observed_upload,st);
+                r.observed_upload=st.uploaded_bytes;
+            }
+            if(st.state==State::completed||st.state==State::failed||st.state==State::cancelled){
+                // The final response (including 401/403) only, not interim
+                // headers; transport failure is never an auth success.
+                if(st.state==State::completed&&st.http_status&&st.received_header_bytes)
+                    observe(ObservationKind::response_headers,kv.first,r,st.received_header_bytes,st);
+                observe(st.state==State::completed?ObservationKind::transport_complete:ObservationKind::transport_error,
+                        kv.first,r,st.received_bytes,st);
+                r.observed_terminal=true;
+            }
+        }
     }
     void harvest() {
         for(const auto& e:http.take_events()) {
@@ -234,7 +269,7 @@ struct Bridge::Impl {
     }
     void shutdown(){
         while(!items.empty())close(items.begin()->first);
-        events.clear();started=false;
+        events.clear();observations={};started=false;
     }
     rex_http::Status status(Item& i) {
         auto s=http.status(i.host);
@@ -246,7 +281,8 @@ struct Bridge::Impl {
         require(profile.enabled,Error::unsupported);
         require(ordinal>=0xc9&&ordinal<=0xe0,Error::unsupported);
         const bool unshifted_registration=ordinal==0xce&&profile.unshifted_status_registration;
-        if(!unshifted_registration)require(a(0)==profile.caller,Error::unsupported);
+        const bool unshifted_option=ordinal==0xd7&&profile.unshifted_set_option;
+        if(!unshifted_registration&&!unshifted_option)require(a(0)==profile.caller,Error::unsupported);
         if(ordinal==0xc9) { // Startup: supported only reserved-zero form.
             require(!started,Error::invalid_argument);require(!a(1)&&!a(2),Error::unsupported);started=true;return 1;
         }
@@ -308,11 +344,11 @@ struct Bridge::Impl {
             auto method=cstr(m,a(2),32),path=cstr(m,a(3),8192);
             return add(Kind::request,http.open_request(c.host,method,path),a(1),c.session);
         }
-        case 0xd1: { // SendRequest: complete body only, copies guest buffers.
+        case 0xd1: { // SendRequest: complete body or explicit bounded stream.
             auto& r=get(a(1),Kind::request);
             require(!r.submitted,Error::invalid_argument);
             require(items.count(r.parent)&&items.count(r.session),Error::not_ready);
-            require(a(5)==a(6)&&a(5)<=1024*1024,Error::unsupported);
+            require(a(5)<=a(6)&&a(6)<=1024*1024&&(a(5)==a(6)||profile.streaming_upload),Error::unsupported);
             require(a(3)<=65536||a(3)==0xffffffffu,Error::invalid_argument);
             if(!a(2))require(a(3)==0,Error::invalid_memory);
             auto raw=a(3)==0xffffffffu?cstr(m,a(2),65536):bytes(m,a(2),a(3));
@@ -329,9 +365,41 @@ struct Bridge::Impl {
                 const auto& agent=r.agent;
                 if(!has_agent&&!agent.empty())http.add_header(r.host,"User-Agent",agent);
                 if(!body.empty())http.write(r.host,body.data(),body.size());
-                r.context=a(7);http.send(r.host);r.submitted=true;
+                r.context=a(7);r.upload_total=a(6);r.upload_accepted=a(5);
+                if(a(5)<a(6))http.send_stream(r.host,a(6));else http.send(r.host);
+                r.submitted=true;
             }catch(...){close(a(1));throw;}
             return 1; // Accepted transport submission, not HTTP/auth success.
+        }
+        case 0xd5: { // WriteData: caller, request, buffer, length, optional count.
+            require(profile.streaming_upload,Error::unsupported);
+            auto& r=get(a(1),Kind::request);
+            require(r.submitted&&r.upload_accepted<r.upload_total&&status(r).state==State::active,Error::not_ready);
+            require(a(3)>0&&a(3)<=r.upload_total-r.upload_accepted);
+            if(a(4)){range(m,a(4),4,true);require(!overlap(a(2),a(3),a(4),4),Error::invalid_memory);}
+            auto chunk=bytes(m,a(2),a(3));
+            http.write(r.host,chunk.data(),chunk.size());
+            r.upload_accepted+=a(3);
+            if(a(4))put32(m,a(4),a(3)); // accepted into owned buffer, not peer acknowledgement
+            return 1;
+        }
+        case 0xd7: { // Observed raw SetOption subset, exact BE u32 buffer.
+            require(unshifted_option,Error::unsupported);
+            auto& r=get(a(0),Kind::request);
+            require(!r.submitted,Error::not_ready);
+            require(a(3)==4);
+            auto value=get32(m,a(2));
+            switch(a(1)){
+            case 6: // Receive inactivity (bounded host approximation).
+                require(value&&value<=120000,Error::unsupported);
+                http.set_receive_idle_timeout(r.host,long(value));break;
+            case 63: // Only the observed disable-keepalive bit.
+                require(value==8,Error::unsupported);http.set_no_reuse(r.host);break;
+            case 89: // No automatic redirects, only an exact zero limit.
+                require(value==0,Error::unsupported);break;
+            default: throw Failure{Error::unsupported}; // option 12 semantics unknown
+            }
+            return 1;
         }
         case 0xd2: { // ReceiveResponse: only terminal response, no busy wait.
             auto& r=get(a(1),Kind::request);require(!a(2),Error::unsupported);
@@ -354,7 +422,8 @@ struct Bridge::Impl {
             require(!overlap(a(2),a(3),a(4),4),Error::invalid_memory);
             auto data=http.read(r.host,a(3));
             if(!data.empty())m.write(a(2),data.data(),data.size());
-            put32(m,a(4),Word(data.size()));return 1;
+            put32(m,a(4),Word(data.size()));
+            observe(ObservationKind::read_complete,a(1),r,data.size(),http.status(r.host));return 1;
         }
         case 0xdc: { // Public URL layout candidate, explicit experimental opt-in.
             require(profile.url_components,Error::unsupported);
@@ -362,7 +431,7 @@ struct Bridge::Impl {
         }
         case 0xd8: { // DoWork; host event mailbox retains actual terminal status.
             get(a(1),Kind::session);require(a(2)<=1000,Error::unsupported);
-            http.poll(int(a(2)));harvest();return 1;
+            http.poll(int(a(2)));sample_transport();harvest();return 1;
         }
         // All other unconfirmed semantics fail closed.
         default: throw Failure{Error::unsupported};
@@ -413,6 +482,10 @@ Result Bridge::commit_registered_close(Word caller,const CloseRegistration& regi
         return {1,Error::none,0};
     }catch(const Failure& e){return {0,e.error,e.transport};}
     catch(...){return {0,Error::internal,0};}
+}
+ObservationBatch Bridge::take_network_observations(){
+    if(impl_->owner!=std::this_thread::get_id())throw std::logic_error("wrong owner thread");
+    ObservationBatch out;std::swap(out,impl_->observations);return out;
 }
 std::vector<Completion> Bridge::take_completions(){
     if(impl_->owner!=std::this_thread::get_id())throw std::logic_error("wrong owner thread");

@@ -1,7 +1,11 @@
-# ReXGlue XHTTP experimental bridge v0.10
+# ReXGlue XHTTP experimental bridge v0.11
 31/12/2026 — Generic C++17 interoperability code; no proprietary assets or code.
 
-## Current version (v0.10)
+## Current version (v0.11)
+
+[Streaming and raw option subset, real HTTPS observations](integration/XHTTP-V011.md). The two remaining directly referenced export names are now covered by restricted experimental bindings: 16/24 total, 14/14 statically referenced names. This is name coverage, not proof of the full ABI or FUT operation. New flags default to off. The original guest callback is not invoked automatically; no full port executable has been built.
+
+## Prior version (v0.10)
 
 [Static evidence from the owner-provided NRO and observed wrapper corrections](integration/NRO-EVIDENCE-V010.md). 14 mapped XHTTP thunks; 12 overlap existing bindings. The registration/flag compatibility profile is opt-in only; no automatic notification dispatch.
 
@@ -11,7 +15,7 @@ See [TU2 evidence and one-shot callback closing transaction](integration/TU2-CAL
 
 See [independent handle lifecycle and registration](integration/HANDLES-V08.md)
 and [measured callback ABI evidence](integration/XHTTP-NOTIFICATIONS-V07.md).
-The optional direct SDK path now has 14 experimental bindings of 24 exports.
+The v0.8 optional direct SDK path had 14 experimental bindings of 24 exports.
 The new status-registration profile is disabled by default. No actual FIFA
 callback is automatically invoked, and no complete port NRO is available.
 The older baseline notes below describe v0.2 for historical reference.
@@ -20,7 +24,7 @@ The older baseline notes below describe v0.2 for historical reference.
 
 A separate static C++ library implementing a **restricted experimental** PPC-to-host XHTTP dispatcher, linked to the existing HTTPS runtime. The new named-register adapter accepts a PPCContext-shaped object (r3..r10) and changes only r3; the guest-memory interface is explicit and bounded. It does not modify any SDK file or register actual XAM exports. It is not a Switch launcher, nor a FUT server.
 
-The 12 ordinal paths with experimental support:
+Historical v0.2 baseline: the 12 initial ordinal paths with experimental support:
 
 | Ordinal | Operation | Limits |
 |---|---|---|

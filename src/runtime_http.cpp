@@ -2,6 +2,7 @@
 #include <curl/curl.h>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <thread>
@@ -86,6 +87,12 @@ struct Runtime::Impl {
         CURL* easy=nullptr;
         curl_slist* list=nullptr;
         bool added=false;
+        bool streaming=false, paused=false, no_reuse=false;
+        std::size_t upload_total=0, upload_offset=0;
+        long receive_idle_ms=0;
+        bool receive_clock=false;
+        std::chrono::steady_clock::time_point last_rx{};
+        std::size_t last_rx_size=0;
         ~Request(){if(easy)curl_easy_cleanup(easy);if(list)curl_slist_free_all(list);}
     };
     std::thread::id owner=std::this_thread::get_id();
@@ -115,12 +122,45 @@ struct Runtime::Impl {
         auto n=size*count;
         try{r.header_data.append(data,n);return n;}catch(...){return 0;}
     }
+    static size_t read_cb(char* out,size_t size,size_t count,void* arg) noexcept {
+        auto& r=*static_cast<Request*>(arg);
+        if(size && count>std::numeric_limits<size_t>::max()/size)return CURL_READFUNC_ABORT;
+        auto n=std::min(size*count,r.upload.size()-r.upload_offset);
+        if(n){std::copy_n(r.upload.data()+r.upload_offset,n,out);r.upload_offset+=n;return n;}
+        if(r.upload_offset==r.upload_total)return 0;
+        r.paused=true;return CURL_READFUNC_PAUSE;
+    }
+    static int progress(void* arg,curl_off_t,curl_off_t,curl_off_t,curl_off_t uploaded) noexcept {
+        auto& r=*static_cast<Request*>(arg);
+        if(!r.receive_idle_ms)return 0;
+        // Conservative receive-idle subset: after TLS pretransfer and the
+        // declared upload is sent, measure inactivity including header wait.
+        double pretransfer=0;
+        if(curl_easy_getinfo(r.easy,CURLINFO_PRETRANSFER_TIME,&pretransfer)!=CURLE_OK||
+           pretransfer<=0||uploaded<curl_off_t(r.streaming?r.upload_total:r.upload.size()))return 0;
+        const auto now=std::chrono::steady_clock::now();
+        const auto got=r.header_data.size()+r.body.size();
+        if(!r.receive_clock||got!=r.last_rx_size){
+            r.receive_clock=true;r.last_rx=now;r.last_rx_size=got;return 0;
+        }
+        return std::chrono::duration_cast<std::chrono::milliseconds>(now-r.last_rx).count()>=r.receive_idle_ms?1:0;
+    }
     void event(Handle id,Request& r){
         // The queue is bounded. Latest status remains available via status().
         if(events.size()==max_events)events.erase(events.begin());
         events.push_back({id,r.stat});
     }
+    static void measure(Request& r) {
+        if(r.easy){
+            curl_off_t uploaded=0;
+            if(curl_easy_getinfo(r.easy,CURLINFO_SIZE_UPLOAD_T,&uploaded)==CURLE_OK&&uploaded>=0)
+                r.stat.uploaded_bytes=static_cast<std::size_t>(uploaded);
+        }
+        r.stat.received_header_bytes=r.header_data.size();
+        r.stat.received_bytes=r.body.size();
+    }
     void finish(Handle id,Request& r,State s,CURLcode code) {
+        measure(r);
         if(r.added){check(curl_multi_remove_handle(multi,r.easy));r.added=false;}
         if(r.easy){
             curl_easy_getinfo(r.easy,CURLINFO_RESPONSE_CODE,&r.stat.http_status);
@@ -158,12 +198,34 @@ void Runtime::add_header(Handle h,const std::string& name,const std::string& val
     r.header_lines.push_back(name+": "+value);r.header_bytes+=name.size()+value.size()+2;
 }
 void Runtime::write(Handle h,const void* data,std::size_t n){
-    auto& i=*impl_;i.thread();auto& r=i.req(h);require(r.stat.state==State::created&&r.method!="GET"&&r.method!="HEAD","request cannot accept body");
-    require(n<=max_upload-r.upload.size()&&(data||!n),"upload limit/invalid pointer");if(n)r.upload.append(static_cast<const char*>(data),n);
+    auto& i=*impl_;i.thread();auto& r=i.req(h);require((r.stat.state==State::created||(r.stat.state==State::active&&r.streaming))&&r.method!="GET"&&r.method!="HEAD","request cannot accept body");
+    const auto limit=r.streaming?r.upload_total:max_upload;
+    require(n<=limit-r.upload.size()&&(data||!n),"upload limit/invalid pointer");
+    if(n)r.upload.append(static_cast<const char*>(data),n);
+    if(n&&r.paused){
+        r.paused=false;
+        auto result=curl_easy_pause(r.easy,CURLPAUSE_CONT);
+        if(result!=CURLE_OK){i.finish(h,r,State::failed,result);check(result);}
+    }
 }
 void Runtime::set_timeouts(Handle h,long connect_ms,long total_ms){
     auto& i=*impl_;i.thread();auto& r=i.req(h);require(r.stat.state==State::created,"request already submitted");
     auto o=r.opts;o.connect_timeout_ms=connect_ms;o.timeout_ms=total_ms;validate_options(o);r.opts=std::move(o);
+}
+void Runtime::set_receive_idle_timeout(Handle h,long ms){
+    auto& i=*impl_;i.thread();auto& r=i.req(h);
+    require(r.stat.state==State::created&&ms>0&&ms<=120000,"invalid receive idle timeout");
+    r.receive_idle_ms=ms;
+}
+void Runtime::set_no_reuse(Handle h){
+    auto& i=*impl_;i.thread();auto& r=i.req(h);
+    require(r.stat.state==State::created,"request already submitted");r.no_reuse=true;
+}
+void Runtime::send_stream(Handle h,std::size_t total){
+    auto& i=*impl_;i.thread();auto& r=i.req(h);
+    require(r.stat.state==State::created&&!r.streaming&&r.method!="GET"&&r.method!="HEAD"&&
+            total>r.upload.size()&&total<=max_upload,"invalid streaming upload");
+    r.streaming=true;r.upload_total=total;send(h);
 }
 void Runtime::send(Handle h){
     auto& i=*impl_;i.thread();auto& r=i.req(h);require(r.stat.state==State::created,"request already submitted");
@@ -179,6 +241,8 @@ void Runtime::send(Handle h){
         set(c,CURLOPT_SSL_VERIFYPEER,1L);set(c,CURLOPT_SSL_VERIFYHOST,2L);set(c,CURLOPT_SSLVERSION,CURL_SSLVERSION_TLSv1_2);
         if(!r.opts.ca_file.empty())set(c,CURLOPT_CAINFO,r.opts.ca_file.c_str());
         set(c,CURLOPT_CONNECTTIMEOUT_MS,r.opts.connect_timeout_ms);set(c,CURLOPT_TIMEOUT_MS,r.opts.timeout_ms);
+        if(r.no_reuse){set(c,CURLOPT_FORBID_REUSE,1L);set(c,CURLOPT_FRESH_CONNECT,1L);}
+        if(r.receive_idle_ms){set(c,CURLOPT_NOPROGRESS,0L);set(c,CURLOPT_XFERINFOFUNCTION,&Impl::progress);set(c,CURLOPT_XFERINFODATA,&r);}
         set(c,CURLOPT_NOSIGNAL,1L);set(c,CURLOPT_WRITEFUNCTION,&Impl::write_cb);set(c,CURLOPT_WRITEDATA,&r);
         set(c,CURLOPT_HEADERFUNCTION,&Impl::header_cb);set(c,CURLOPT_HEADERDATA,&r);
         // Do not turn a real 401/403 into success or manufacture credentials.
@@ -186,7 +250,14 @@ void Runtime::send(Handle h){
         if(r.method=="HEAD")set(c,CURLOPT_NOBODY,1L);
         else if(r.method!="GET"){
             set(c,CURLOPT_CUSTOMREQUEST,r.method.c_str());
-            set(c,CURLOPT_POSTFIELDS,r.upload.c_str());set(c,CURLOPT_POSTFIELDSIZE,long(r.upload.size()));
+            if(r.streaming){
+                set(c,CURLOPT_POST,1L);
+                set(c,CURLOPT_CUSTOMREQUEST,r.method.c_str());
+                set(c,CURLOPT_READFUNCTION,&Impl::read_cb);set(c,CURLOPT_READDATA,&r);
+                set(c,CURLOPT_POSTFIELDSIZE,long(r.upload_total));
+            }else{
+                set(c,CURLOPT_POSTFIELDS,r.upload.c_str());set(c,CURLOPT_POSTFIELDSIZE,long(r.upload.size()));
+            }
         }
         for(auto& line:r.header_lines){
             auto* l=curl_slist_append(r.list,line.c_str());if(!l)throw std::bad_alloc();r.list=l;
@@ -208,7 +279,7 @@ void Runtime::poll(int wait_ms) {
         }
     }
 }
-Status Runtime::status(Handle h)const{auto& i=*impl_;i.thread();auto& r=i.req(h);auto s=r.stat;s.received_bytes=r.body.size();return s;}
+Status Runtime::status(Handle h)const{auto& i=*impl_;i.thread();auto& r=i.req(h);Impl::measure(r);return r.stat;}
 std::string Runtime::headers(Handle h)const{auto& i=*impl_;i.thread();return i.req(h).header_data;}
 std::string Runtime::read(Handle h,std::size_t max_bytes){
     auto& i=*impl_;i.thread();auto& r=i.req(h);require(r.stat.state==State::completed,"response not completed");

@@ -14,7 +14,7 @@ flags=(-std=gnu++23 -O2 -g -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft
 "$bin/aarch64-none-elf-readelf" -h build-integration/rex_sdk_binding.o | grep -E 'Class:|Machine:'
 "$bin/aarch64-none-elf-nm" --defined-only build-integration/rex_sdk_binding.o | grep -E ' T __imp__NetDll_XHttp'
 count="$("$bin/aarch64-none-elf-nm" --defined-only build-integration/rex_sdk_binding.o | grep -c ' T __imp__NetDll_XHttp')"
-test "$count" = 14
+test "$count" = 16
 # Link the independently built HTTPS bridge archive with the genuine SDK binding
 # in a single relocatable object. Remaining SDK/libcurl symbols resolve in the
 # full port link; do not mislabel this as an NRO or an executable.
@@ -22,7 +22,7 @@ bash build-switch.sh
 "$bin/aarch64-none-elf-ld" -r -o build-integration/rex_xhttp_sdk_combined.o build-integration/rex_sdk_binding.o --whole-archive build-switch/librex_xhttp_bridge.a --no-whole-archive
 "$bin/aarch64-none-elf-readelf" -h build-integration/rex_xhttp_sdk_combined.o | grep -E 'Class:|Machine:'
 "$bin/aarch64-none-elf-nm" --defined-only build-integration/rex_xhttp_sdk_combined.o | grep -E ' T __imp__NetDll_XHttp'
-# Verify the real SDK networking translation unit with the 14 guarded stubs.
+# Verify the real SDK networking translation unit with the 16 guarded stubs.
 # Its object is used for link validation only and not uploaded/distributed.
 "$bin/aarch64-none-elf-g++" "${flags[@]}" -c "$sdk/src/kernel/xam/xam_net.cpp" -o build-integration/xam_net_guarded.o
 "$bin/aarch64-none-elf-ld" -r -o build-integration/validation_only.o build-integration/xam_net_guarded.o build-integration/rex_xhttp_sdk_combined.o
@@ -32,4 +32,4 @@ test "$(grep -c ' T __imp__NetDll_XHttp' build-integration/validation-symbols.tx
 for stub in QueryAuthSchemes SetCredentials; do
   "$bin/aarch64-none-elf-nm" --defined-only build-integration/xam_net_guarded.o | grep " T __imp__NetDll_XHttp$stub$"
 done
-echo "SDK xam_net.cpp + binding partial link verified: 24 exports, 14 bridge implementations and 10 original stubs. Final SDK link and physical Switch test remain."
+echo "SDK xam_net.cpp + binding partial link verified: 24 exports, 16 bridge implementations and 8 original stubs. Final SDK link and physical Switch test remain."
