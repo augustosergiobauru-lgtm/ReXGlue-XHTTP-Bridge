@@ -8,6 +8,11 @@ endif()
 if(NOT REX_XHTTP_PORT_LINK)
   message(FATAL_ERROR "This check requires explicit, build-only XHTTP integration")
 endif()
+# The SDK creates its Switch startup target before setting its own language standard.
+# Inherit C++23 from the parent so that startup headers compile consistently.
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 get_filename_component(PUBLIC_SDK_ROOT "${PUBLIC_SDK_ROOT}" REALPATH)
 add_subdirectory("${PUBLIC_SDK_ROOT}" public-sdk EXCLUDE_FROM_ALL)
 include("${CMAKE_CURRENT_LIST_DIR}/../switch-curl.cmake")
