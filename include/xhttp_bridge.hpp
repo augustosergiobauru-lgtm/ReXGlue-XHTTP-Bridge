@@ -8,7 +8,7 @@
 
 namespace rex_xhttp {
 using Word = std::uint32_t;
-enum class Error { none, unsupported, invalid_argument, invalid_handle, invalid_memory, not_ready, transport_failure, wrong_thread, internal };
+enum class Error { none, unsupported, invalid_argument, invalid_handle, invalid_memory, not_ready, transport_failure, wrong_thread, internal, insufficient_buffer };
 struct Result { Word value = 0; Error error = Error::none; int transport_error = 0; };
 // The embedding runtime must pin mappings for the whole call; it must never
 // translate an unchecked guest pointer by casting it into a host pointer.
@@ -37,6 +37,9 @@ struct Profile {
     // Zero disables callback registration. A nonzero mask is explicitly a
     // synthetic/externally verified completion-only profile, never inferred.
     Word completion_mask = 0;
+    // Explicit opt-in for the public Xenia Edge URL-components candidate.
+    // Does not authorize new connections or claim TU2 ABI verification.
+    bool url_components = false;
 };
 struct Completion {
     Word request;

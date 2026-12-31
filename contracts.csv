@@ -18,7 +18,7 @@ ordinal,export,argument_count_candidate,arguments,return_width_candidate,public_
 0xd9,NetDll_XHttpSetCredentials,,,,,unknown
 0xda,NetDll_XHttpQueryAuthSchemes,,,,,unknown
 0xdb,NetDll_XHttpCrackUrlW,,,,,unknown
-0xdc,NetDll_XHttpCrackUrl,5,caller; url_ptr; url_length; flags; components_ptr,32-bit,Edge,candidate_not_guest_validated
+0xdc,NetDll_XHttpCrackUrl,5,caller; url_ptr; url_length; flags; components_ptr,32-bit,Edge,experimental_subset_not_guest_validated
 0xdd,NetDll_XHttpCreateUrl,,,,,unknown
 0xde,NetDll_XHttpCreateUrlW,,,,,unknown
 0xdf,NetDll_XHttpResetPerfCounters,,,,,unknown

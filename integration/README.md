@@ -1,17 +1,17 @@
-# Direct ReXGlue SDK binding experiment v0.3
+# Direct ReXGlue SDK binding experiment v0.5
 
 The SDK reference is pinned to the public source commit
 8695245484c6520319bf0694491c223954b60bee of Spawnn-7/FIFA-16-nx.
 No game files, generated game code, or original project modifications are used.
-The existing v0.2 HTTPS bridge is unchanged.
+The HTTPS transport is unchanged. The URL parser is a restricted new bridge operation.
 
 ## Integration contract
-- **11** of 24 XHTTP exports have optional direct SDK raw bindings. The 12th
-  previously modeled export, SetStatusCallback, remains the original SDK stub
+- **12** of 24 XHTTP exports have optional direct SDK raw bindings, including
+  CrackUrl under a separate opt-in candidate profile. SetStatusCallback remains the original SDK stub
   because the guest callback ABI remains unverified. No replacement of XAUTH,
   sign-in, licensing, credentials, TLS trust, or authorization services.
 - prepare-sdk.py validates the exact two public SDK Git blob hashes and adds
-  a virtual heap lease plus conditional guards around the 11 stubs in a
+  a virtual heap lease plus conditional guards around the 12 stubs in a
   DISPOSABLE checkout only. With no build flag the SDK retains original stubs.
 - ScopedMemory holds one ordinary guest virtual heap's recursive mapping mutex
   from first valid range to end of dispatch, checks every range via

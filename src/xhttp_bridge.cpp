@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -46,6 +47,88 @@ void put32(GuestMemory& m, Word a, Word v) {
 }
 bool overlap(Word a,std::size_t n,Word b,std::size_t k) {
     return n&&k&&std::uint64_t(a)<std::uint64_t(b)+k&&std::uint64_t(b)<std::uint64_t(a)+n;
+}
+// Public Xenia Edge X_URL_COMPONENTS candidate (60 bytes, BE guest layout).
+// Independently implemented conservative subset: ASCII, HTTP(S) parsing only,
+// no escape/decode flags or userinfo. This function performs no network I/O.
+Word crack_url(GuestMemory& m, Word url, Word length, Word flags, Word dest) {
+    constexpr Word size=60, max_url=8192;
+    require(!flags,Error::unsupported);
+    require(length<=max_url);
+    range(m,dest,size);range(m,dest,size,true);
+    auto layout=bytes(m,dest,size);
+    auto read=[&](unsigned off) {Word n=0;for(unsigned i=0;i<4;++i)n=(n<<8)|static_cast<unsigned char>(layout[off+i]);return n;};
+    auto write=[&](unsigned off,Word v) {for(unsigned i=0;i<4;++i)layout[off+i]=char(v>>(24-8*i));};
+    require(read(0)==size);
+    std::string input=length?bytes(m,url,length):cstr(m,url,max_url);
+    const auto nul=input.find('\0');
+    if(nul!=std::string::npos)input.resize(nul);
+    const auto input_span=length?length:input.size()+1;
+    require(!overlap(url,input_span,dest,size),Error::invalid_memory);
+    require(!input.empty()&&std::all_of(input.begin(),input.end(),[](unsigned char c){return c>32&&c<127&&c!='\\';}));
+    const std::string_view v(input);
+    auto sep=v.find("://");require(sep!=v.npos);
+    std::string scheme(v.substr(0,sep));
+    for(auto& c:scheme)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+    require(scheme=="http"||scheme=="https",Error::unsupported);
+    Word sid=scheme=="https"?2:1, port=sid==2?443:80;
+    const auto start=sep+3;
+    auto end=v.find_first_of("/?#",start);if(end==v.npos)end=v.size();
+    const auto authority=v.substr(start,end-start);
+    require(!authority.empty()&&authority.find('@')==v.npos,Error::unsupported);
+    std::size_t host_end=end, colon=v.npos;
+    if(v[start]=='['){
+        auto bracket=v.find(']',start+1);require(bracket!=v.npos&&bracket<end&&bracket>start+1);
+        auto addr=v.substr(start+1,bracket-start-1);
+        require(addr.find(':')!=v.npos&&std::all_of(addr.begin(),addr.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F')||c==':'||c=='.';}));
+        host_end=bracket+1;
+        if(host_end<end){require(v[host_end]==':');colon=host_end;}
+    }else{
+        colon=v.find(':',start);if(colon>=end)colon=v.npos;
+        host_end=colon==v.npos?end:colon;
+        auto host=v.substr(start,host_end-start);
+        require(!host.empty()&&std::all_of(host.begin(),host.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='.';}));
+    }
+    if(colon!=v.npos){
+        auto digits=v.substr(colon+1,end-colon-1);
+        require(!digits.empty()&&digits.size()<=5);
+        port=0;for(unsigned char c:digits){require(c>='0'&&c<='9');port=port*10+c-'0';}
+        require(port>0&&port<=65535);
+    }
+    auto extra=v.find_first_of("?#",end);if(extra==v.npos)extra=v.size();
+    struct Component { unsigned off; std::size_t begin,len; bool present; };
+    const std::array<Component,6> fields{{{4,0,sep,true},{16,start,host_end-start,true},
+        {28,0,0,false},{36,0,0,false},{44,end,extra-end,true},{52,extra,v.size()-extra,true}}};
+    struct Output {Word ptr; std::string data;};
+    std::vector<Output> outputs;
+    auto original=layout;bool short_buffer=false;
+    for(auto f:fields){
+        auto ptr=read(f.off), capacity=read(f.off+4);
+        if(!capacity)continue;
+        if(!ptr){
+            require(!f.present||f.begin<=std::numeric_limits<Word>::max()-url,Error::invalid_memory);
+            write(f.off,f.present?url+Word(f.begin):0);write(f.off+4,Word(f.len));continue;
+        }
+        if(capacity<=f.len){short_buffer=true;continue;}
+        const auto n=f.len+1;
+        range(m,ptr,n,true);
+        require(!overlap(ptr,n,dest,size)&&!overlap(ptr,n,url,input_span),Error::invalid_memory);
+        for(const auto& prev:outputs)require(!overlap(ptr,n,prev.ptr,prev.data.size()),Error::invalid_memory);
+        std::string part(v.substr(f.begin,f.len));part.push_back('\0');
+        outputs.push_back({ptr,std::move(part)});write(f.off+4,Word(f.len));
+    }
+    if(short_buffer){
+        // Do not partially copy data on a short buffer. Report necessary sizes
+        // only; this stricter retry behavior is not verified on the original.
+        layout=std::move(original);
+        for(auto f:fields){auto ptr=read(f.off),cap=read(f.off+4);if(ptr&&cap&&cap<=f.len)write(f.off+4,Word(f.len+1));}
+        m.write(dest,layout.data(),size);
+        throw Failure{Error::insufficient_buffer};
+    }
+    write(12,sid);layout[24]=char(port>>8);layout[25]=char(port);
+    for(const auto& out:outputs)m.write(out.ptr,out.data.data(),out.data.size());
+    m.write(dest,layout.data(),size);
+    return 1;
 }
 std::vector<std::pair<std::string,std::string>> parse_headers(const std::string& raw) {
     std::vector<std::pair<std::string,std::string>> out;
@@ -216,6 +299,10 @@ struct Bridge::Impl {
             auto data=http.read(r.host,a(3));
             if(!data.empty())m.write(a(2),data.data(),data.size());
             put32(m,a(4),Word(data.size()));return 1;
+        }
+        case 0xdc: { // Public URL layout candidate, explicit experimental opt-in.
+            require(profile.url_components,Error::unsupported);
+            return crack_url(m,a(1),a(2),a(3),a(4));
         }
         case 0xd8: { // DoWork; host event mailbox retains actual terminal status.
             get(a(1),Kind::session);require(a(2)<=1000,Error::unsupported);

@@ -9,6 +9,7 @@ constexpr Word last_error(Error e) noexcept {
     case Error::invalid_argument: return 87;
     case Error::invalid_handle: return 6;
     case Error::invalid_memory: return 998;
+    case Error::insufficient_buffer: return 122;
     case Error::not_ready: return 21;
     case Error::wrong_thread: return 50;
     case Error::transport_failure: case Error::internal: return 31;
