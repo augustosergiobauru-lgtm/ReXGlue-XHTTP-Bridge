@@ -6,6 +6,8 @@ on:
       - integration/test-port-link.py
       - integration/sdk_callback_gate.hpp
       - integration/test_sdk_callback_gate.cpp
+      - integration/xhttp_notification.hpp
+      - integration/test_xhttp_notification.cpp
       - .github/workflows/port-link-check.yml
   workflow_dispatch:
 permissions:
@@ -32,3 +34,7 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude -Iintegration integration/test_sdk_callback_gate.cpp -o /tmp/test-callback-gate
           /tmp/test-callback-gate
+      - name: Test XHTTP closing notification ABI on host
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude -Iintegration integration/test_xhttp_notification.cpp -o /tmp/test-xhttp-notification
+          /tmp/test-xhttp-notification

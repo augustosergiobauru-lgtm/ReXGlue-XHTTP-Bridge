@@ -4,15 +4,15 @@ ordinal,export,argument_count_candidate,arguments,return_width_candidate,public_
 0xcb,NetDll_XHttpOpen,6,caller; agent_ptr; access; proxy_ptr; bypass_ptr; flags,32-bit,Rust; Canary,candidate_not_guest_validated
 0xcc,NetDll_XHttpCloseHandle,2,caller; handle,32-bit,Rust,candidate_not_guest_validated
 0xcd,NetDll_XHttpConnect,5,caller; session; server_ptr; port; flags,32-bit,Rust; Canary,candidate_not_guest_validated
-0xce,NetDll_XHttpSetStatusCallback,5,caller; handle; callback_guest_address; flags; reserved,32-bit,Rust,candidate_not_guest_validated
+0xce,NetDll_XHttpSetStatusCallback,5,caller; handle; callback_guest_address; flags; reserved,32-bit,XeniOS hardware corpus; Rust,registration_observed_not_TU2_validated
 0xcf,NetDll_XHttpOpenRequest,8,caller; connection; verb_ptr; path_ptr; version; referrer; accept; flags,32-bit,Rust,candidate_not_guest_validated
-0xd0,NetDll_XHttpOpenRequestUsingMemory,,,,,unknown
+0xd0,NetDll_XHttpOpenRequestUsingMemory,10,caller; connect; verb; path; version; referrer; accept; memory; memory_size; flags,32-bit,XeniOS source,candidate_not_TU2_validated
 0xd1,NetDll_XHttpSendRequest,8,caller; request; headers; headers_length; optional; optional_length; total_length; context,32-bit,Rust,candidate_not_guest_validated
 0xd2,NetDll_XHttpReceiveResponse,3,caller; request; reserved,32-bit,Rust,candidate_not_guest_validated
 0xd3,NetDll_XHttpQueryHeaders,7,caller; request; level; name; buffer_ptr; length_ptr; index,32-bit,Rust,candidate_not_guest_validated
 0xd4,NetDll_XHttpReadData,5,caller; request; buffer_ptr; length; read_count_ptr,32-bit,Rust,candidate_not_guest_validated
-0xd5,NetDll_XHttpWriteData,,,,,unknown
-0xd6,NetDll_XHttpQueryOption,,,,,unknown
+0xd5,NetDll_XHttpWriteData,5,caller; request; buffer; length; written_ptr,32-bit,XeniOS source,candidate_not_TU2_validated
+0xd6,NetDll_XHttpQueryOption,5,caller; handle; option; value_ptr; length_ptr,32-bit,XeniOS hardware corpus,callback_option_observed_not_TU2_validated
 0xd7,NetDll_XHttpSetOption,5,caller; handle; option; value_ptr; length,32-bit,Rust,candidate_not_guest_validated
 0xd8,NetDll_XHttpDoWork,3,caller; session; timeout,32-bit,Rust; Canary,candidate_not_guest_validated
 0xd9,NetDll_XHttpSetCredentials,,,,,unknown

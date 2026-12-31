@@ -142,6 +142,25 @@ CallbackResult dispatch_verified_callback(const CallbackContract& contract,
     } backend;
     return callback_gate.dispatch(contract,invocation,backend);
 }
+CallbackResult dispatch_observed_xhttp_close(const CallbackContract& contract, Word notify_mask,
+                                            const XhttpNotification& notice) noexcept {
+    if(!contract.verified)return {CallbackStatus::disabled,0};
+    auto* ks=rex::system::kernel_state();
+    if(in_export||!binding||!owner||!thread_state||!owner_memory||!ks||
+       ks->memory()!=owner_memory||rex::system::XThread::Current()!=owner||
+       rex::runtime::ThreadState::Get()!=thread_state)
+        return {CallbackStatus::wrong_thread,0};
+    CallbackInvocation invocation;
+    {
+        Api api{*owner_memory};
+        ScopedMemory<Api> memory(api);
+        if(!pack_observed_close(contract,notify_mask,notice,memory,invocation))
+            return {CallbackStatus::invalid_contract,0};
+    }
+    // No heap lease during guest execution. The owner must pin the actual
+    // handle block, registration and callback lifetime through return.
+    return dispatch_verified_callback(contract,invocation);
+}
 
 }
 // No registration of SetStatusCallback, SetCredentials, QueryAuthSchemes,
