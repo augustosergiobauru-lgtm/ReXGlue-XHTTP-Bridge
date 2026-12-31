@@ -57,3 +57,27 @@ actual SDK networking translation unit with all 24 export names, 11 bridge
 implementations and 13 original stubs. Full port link, activation and TU2
 callback execution have not been demonstrated. The v0.4 CMake integration
 requires independent build validation.
+
+## Current integration (2026-12-31)
+
+The complete public Switch `rexruntime` static archive build and its symbol
+audit passed: 24 unique XHTTP exports, 16 bridge definitions and eight SDK
+stubs. Evidence:
+https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/53024294042.
+This does not establish an application executable link or any guest execution.
+
+For a maintainer's **already buildable, authorized** ReXGlue application,
+`project-hook.cmake` provides an optional CMake project include. Set
+`CMAKE_PROJECT_<project-name>_INCLUDE` to the absolute path of that hook,
+`REX_XHTTP_PORT_TARGET` to the existing executable target, and
+`REX_XHTTP_PORT_LINK=ON`. It defers attachment until the original project
+finishes configuration, requires the source SDK and Switch toolchain, and
+reuses the application's normal runtime dependency instead of duplicating it.
+The default remains off. An attached build still does not automatically attach
+a runtime profile, replace credentials, alter trust validation, or activate
+network calls. The configure-only fixture tests these target-graph properties;
+it is not the title, a launcher or a complete application build.
+
+The original project's authorized build tree, validated TU2 callback ABI,
+and access to a real console remain prerequisites for application-level
+verification. Do not upload game-derived translation units or binaries.

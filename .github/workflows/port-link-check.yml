@@ -4,6 +4,8 @@ on:
     paths:
       - integration/port-link.cmake
       - integration/test-port-link.py
+      - integration/project-hook.cmake
+      - integration/test-project-hook.py
       - integration/sdk_callback_gate.hpp
       - integration/test_sdk_callback_gate.cpp
       - integration/guest_handle_arena.hpp
@@ -37,6 +39,8 @@ jobs:
             sdk/src/kernel/xam
       - run: python3 integration/prepare-sdk.py --sdk-copy sdk-reference/sdk
       - run: python3 integration/test-port-link.py sdk-reference/sdk
+      - name: Verify opt-in project include without source edits
+        run: python3 integration/test-project-hook.py sdk-reference/sdk
       - name: Test verified callback gate on host
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude -Iintegration integration/test_sdk_callback_gate.cpp -o /tmp/test-callback-gate
