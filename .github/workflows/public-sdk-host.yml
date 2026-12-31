@@ -1,0 +1,54 @@
+name: Verify public ReXGlue host tool
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/public-sdk-host.yml
+permissions:
+  contents: read
+jobs:
+  sdk-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-port
+          persist-credentials: false
+          sparse-checkout: |
+            sdk
+      - name: Check public SDK inputs
+        run: |
+          git -C public-port rev-parse HEAD
+          git -C public-port ls-files sdk | wc -l
+          test -f public-port/sdk/src/rexglue/main.cpp
+          test -f public-port/sdk/thirdparty/sdl3/CMakeLists.txt
+          test -f public-port/sdk/thirdparty/glslang/CMakeLists.txt
+          test -f public-port/sdk/thirdparty/fmt/CMakeLists.txt
+          test -f public-port/sdk/thirdparty/FFmpeg/libavcodec/avcodec.h
+          test ! -e public-port/app/generated
+          echo "Public SDK only; no original game files or generated application code."
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-18 ninja-build g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxfixes-dev libxss-dev libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev
+          cmake --version
+          clang++-18 --version
+      - name: Configure public SDK as a host tool
+        run: |
+          cmake -S public-port/sdk -B sdk-host-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14 \
+            -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF \
+            -DREXGLUE_OUTPUT_IN_BUILD=ON
+      - name: Build only the public host generator
+        run: cmake --build sdk-host-build --target rexglue --parallel 2
+      - name: Verify host generator starts
+        run: |
+          tool="$(find sdk-host-build -type f -name rexglue -perm /111 -print -quit)"
+          test -n "$tool"
+          file "$tool"
+          "$tool" --help
+          echo "Public tool built and started; no title recompilation or game link attempted."
