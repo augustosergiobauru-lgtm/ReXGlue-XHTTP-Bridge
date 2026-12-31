@@ -18,10 +18,19 @@ Pinned public source: Spawnn-7/FIFA-16-nx
 - app/src/fifa16_static_modules.cpp also registers three static DLL
   modules when the module link is enabled. Removing manifest entries
   is not established as a safe/supported build configuration.
-- Owner-supplied material contains main and Cards DLL base + update;
-  the two additional modules are present only as update patches, not bases.
-  Treat full build as blocked. Do not rename patches, fabricate modules,
-  or modify authentication/entitlements. Keep licensed title files local.
+- Read-only checks confirmed the four base modules and four patch files
+  are available privately; both newly received base modules have valid XEX2
+  headers and readable import tables. Patch pairing and runtime ABI are
+  not established by presence checks. Keep licensed title files local.
+- Windows SDK host generator build and startup passed in workflow
+  https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/53016139233.
+  Linux host build still has a C++23 std::expected compatibility error.
+- The new runtime-target workflow uses the actual public SDK CMake target
+  `rexruntime`, the pinned Switch toolchain and the shared integration
+  function, without constructing any application executable. It checks
+  the archive for exactly 24 unique XHTTP definitions, of which 16 belong
+  to the bridge and eight to the original SDK. A successful archive build
+  still would not establish a final executable link or runtime behavior.
 - Public SDK tool startup is only a tooling feasibility result. It is
   not proof of a completed title build, an integrated NRO, callback
   compatibility, online authentication or physical Switch validation.
