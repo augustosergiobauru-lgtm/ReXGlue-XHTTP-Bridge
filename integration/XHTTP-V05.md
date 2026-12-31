@@ -29,3 +29,8 @@ The host build passed 22 transport groups and 25 bridge groups (five new).
 The actual Switch SDK cross-compile workflow is required for validation of
 the 12th raw binding. Full port linkage, original guest callbacks, TU2
 call-site verification and physical Switch TLS remain separate milestones.
+
+## Verified build results
+- [ARM64 SDK partial link](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/52930508030): success, pinned real SDK networking unit, 24 distinct XHTTP export definitions (12 optional bridge bindings, 12 original stubs).
+- [CMake target wiring](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/52930508065): success.
+- Host 25 bridge groups also passed AddressSanitizer/UndefinedBehaviorSanitizer with leak detection disabled; four SDK helper groups passed separately. This is not physical console testing or TU2 verification.
