@@ -33,6 +33,10 @@ struct Profile {
     Word caller = 1;
     Word direct_access = 1;
     Word secure_request_flag = 0x00800000;
+    // Other observed wrapper layouts can be explicitly selected. HTTPS
+    // verification is always compulsory, regardless of guest flag placement.
+    Word open_flags = 0;
+    Word secure_connect_flag = 0;
     Word numeric_status_query = 0x20000013;
     // Zero disables callback registration. A nonzero mask is explicitly a
     // synthetic/externally verified completion-only profile, never inferred.
@@ -43,7 +47,11 @@ struct Profile {
     // Explicit experimental XHTTP registration/query compatibility; does not
     // authorize invoking a guest callback or assert a TU2 contract.
     bool status_callback_registration = false;
+    // Some recompilers pass the four guest registration words without
+    // inserting a leading caller. The fourth is opaque, not an auth token.
+    bool unshifted_status_registration = false;
 };
+struct StatusRegistration { Word callback=0, mask=0, auxiliary=0; };
 struct CloseRegistration { Word handle=0, callback=0, mask=0; };
 struct Completion {
     Word request;
@@ -66,6 +74,7 @@ public:
     Bridge& operator=(const Bridge&) = delete;
     Result dispatch(Word ordinal, Registers& registers, GuestMemory& memory) noexcept;
     std::vector<Completion> take_completions();
+    bool get_status_registration(Word handle, StatusRegistration& out) const noexcept;
     // Host-only: a pre-send closing dispatch can only refer to a live,
     // arena-backed handle with the exact registered callback and mask.
     bool pre_send_close_registration(Word handle, Word callback, Word mask) const noexcept;

@@ -201,6 +201,34 @@ int main(int argc,char**argv){
     no_reg.fail(0xce,Error::invalid_handle,{no_reg.ses,0x8000,0x800,0});
     no_reg.fail(0xd6,Error::unsupported,{no_reg.ses,1,0x610,0x600});
     pass("registration opt-in disabled by default");
+    // Exact unshifted registration shape and flag placement observed in
+    // one supplied ARM64 build. Host fixture uses independent pointers.
+    Profile nro=reg;nro.unshifted_status_registration=true;
+    nro.open_flags=0x10000000;nro.secure_connect_flag=0x800000;nro.secure_request_flag=0;
+    Fixture nf(nro,0x5000,16);nf.ok(0xc9,{0,0});
+    nf.fail(0xcb,Error::unsupported,{0,1,0,0,0});
+    nf.ses=nf.ok(0xcb,{nf.mem.text(0x100,"fixture-client"),1,0,0,0x10000000});
+    nf.fail(0xcd,Error::unsupported,{nf.ses,nf.mem.text(0x200,parts.host),port,0});
+    nf.conn=nf.ok(0xcd,{nf.ses,nf.mem.text(0x200,parts.host),port,0x800000});
+    auto nreq=nf.ok(0xcf,{nf.conn,nf.mem.text(0x300,"GET"),nf.mem.text(0x400,"/denied"),0,0,0,0});
+    pass("observed async open and secure-connect flag placement; plain connect rejected");
+    auto raw_registration=[&](Word handle,Word cb,Word mask,Word aux){
+        Registers r{};r[3]=handle;r[4]=cb;r[5]=mask;r[6]=aux;r[7]=0xabcdef01;
+        return nf.bridge.dispatch(0xce,r,nf.mem);
+    };
+    assert(raw_registration(nreq,0x8000,0xffffffff,0x4200).error==Error::none);
+    StatusRegistration nr;assert(nf.bridge.get_status_registration(nreq,nr));
+    assert(nr.callback==0x8000&&nr.mask==0xffffffffu&&nr.auxiliary==0x4200);
+    assert(raw_registration(nreq,0x8004,0xffffffff,0x4300).value==0x8000);
+    assert(raw_registration(nreq,0x7774,0xffffffff,0x4400).error==Error::invalid_memory);
+    assert(raw_registration(0x1234,0x8004,0xffffffff,0x4400).error==Error::xhttp_incorrect_handle);
+    assert(nf.bridge.get_status_registration(nreq,nr)&&nr.callback==0x8004&&nr.auxiliary==0x4300);
+    assert(!nf.bridge.pre_send_close_registration(nreq,0x8004,0xffffffff));
+    pass("unshifted registration preserves auxiliary word without dereference; no unverified close dispatch");
+    nf.send(nreq,0,0,0,0,0x4300);auto nstatus=nf.wait(nreq);
+    assert(nstatus.status.http_status==401&&nstatus.context==0x4300&&nstatus.callback_address==0);
+    assert(nf.ok(0xcc,{nreq})==1);nf.ok(0xca);
+    pass("actual 401 and send context kept; no network notification fabricated");
     Profile invalid=p;invalid.tls.ca_file=argv[3];Fixture u(invalid);u.init(parts.host,port);auto hu=u.req("GET","/ok");u.send(hu);auto eu=u.wait(hu);assert(eu.status.state==rex_http::State::failed&&eu.status.http_status==0);u.fail(0xd2,Error::transport_failure,{hu,0});pass("untrusted CA rejected via bridge");
     Profile mismatch=p;mismatch.allowed_origin="https://127.0.0.1:"+std::to_string(port);Fixture w(mismatch);w.init("127.0.0.1",port);auto hw=w.req("GET","/ok");w.send(hw);auto ew=w.wait(hw);assert(ew.status.state==rex_http::State::failed&&ew.status.http_status==0);w.fail(0xd2,Error::transport_failure,{hw,0});pass("wrong certificate hostname rejected via bridge");
     std::cout<<"ALL BRIDGE TESTS PASSED\n";

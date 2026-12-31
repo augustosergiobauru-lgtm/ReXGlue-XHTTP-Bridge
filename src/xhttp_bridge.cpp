@@ -157,6 +157,7 @@ struct Bridge::Impl {
         bool submitted=false;
         Word callback=0;
         Word notify_mask=0;
+        Word registration_aux=0;
         std::string agent;
     };
     Profile profile;
@@ -172,7 +173,12 @@ struct Bridge::Impl {
         if((base==0)!=(slots==0)||(base&31u)||slots>65536||
             std::uint64_t(base)+std::uint64_t(slots)*32>std::uint64_t(std::numeric_limits<Word>::max())+1||
             (base&&!profile.status_callback_registration)||
-            (profile.status_callback_registration&&profile.completion_mask))
+            (profile.status_callback_registration&&profile.completion_mask)||
+            (profile.unshifted_status_registration&&!profile.status_callback_registration)||
+            (profile.open_flags!=0&&profile.open_flags!=0x10000000u)||
+            (profile.secure_connect_flag!=0&&profile.secure_connect_flag!=0x800000u)||
+            (profile.secure_request_flag!=0&&profile.secure_request_flag!=0x800000u)||
+            (!profile.secure_connect_flag&&!profile.secure_request_flag))
             throw std::invalid_argument("invalid handle arena or callback profile");
         if(profile.enabled){
             allowed=rex_http::Runtime::parse_https_url(profile.allowed_origin);
@@ -185,11 +191,12 @@ struct Bridge::Impl {
             require(!arena_base||next<=arena_slots,Error::internal);
             auto id=arena_base?arena_base+(next-1)*32:next;
             ++next; // Never reissue an old handle, even after shutdown.
-            Item item{kind,h,parent,kind==Kind::session?id:session,0,false,0,0,{}};
+            Item item{kind,h,parent,kind==Kind::session?id:session,0,false,0,0,0,{}};
             if(parent){
                 const auto& source=items.at(parent);
                 item.callback=source.callback;
                 item.notify_mask=source.notify_mask;
+                item.registration_aux=source.registration_aux;
                 item.agent=source.agent;
             }
             items.emplace(id,std::move(item));
@@ -238,7 +245,8 @@ struct Bridge::Impl {
         auto a=[&](unsigned i){return Word(regs[3+i]);};
         require(profile.enabled,Error::unsupported);
         require(ordinal>=0xc9&&ordinal<=0xe0,Error::unsupported);
-        require(a(0)==profile.caller,Error::unsupported);
+        const bool unshifted_registration=ordinal==0xce&&profile.unshifted_status_registration;
+        if(!unshifted_registration)require(a(0)==profile.caller,Error::unsupported);
         if(ordinal==0xc9) { // Startup: supported only reserved-zero form.
             require(!started,Error::invalid_argument);require(!a(1)&&!a(2),Error::unsupported);started=true;return 1;
         }
@@ -246,7 +254,7 @@ struct Bridge::Impl {
         switch(ordinal){
         case 0xca: shutdown();return 1;
         case 0xcb: { // Open (direct only, bounded guest string)
-            require(a(2)==profile.direct_access&&!a(3)&&!a(4)&&!a(5),Error::unsupported);
+            require(a(2)==profile.direct_access&&!a(3)&&!a(4)&&a(5)==profile.open_flags,Error::unsupported);
             // The underlying poll is global; reject a second session rather
             // than pretending DoWork has per-session scheduling semantics.
             require(items.empty(),Error::unsupported);
@@ -258,19 +266,23 @@ struct Bridge::Impl {
         case 0xcc: close(a(1));return 1;
         case 0xcd: { // Connect; exact allowed destination, never redirect.
             auto& s=get(a(1),Kind::session);auto h=cstr(m,a(2),1024);
-            require(a(4)==0&&a(3)>0&&a(3)<=65535,Error::unsupported);
+            require(a(4)==profile.secure_connect_flag&&a(3)>0&&a(3)<=65535,Error::unsupported);
             auto port=allowed.port.empty()?443UL:std::stoul(allowed.port);
             require(h==allowed.host&&a(3)==port,Error::unsupported);
             return add(Kind::connection,http.connect(s.host,profile.allowed_origin),a(1),a(1));
         }
         case 0xce: { // SetStatusCallback, five scalar PPC arguments.
             if(profile.status_callback_registration){
-                auto& item=registration_item(a(1));
-                require(!a(4),Error::unsupported);
-                require(a(3)==0x800u||a(3)==0xffffffffu||(!a(2)&&!a(3)),Error::unsupported);
-                require(!a(2)||(!(a(2)&3u)&&m.executable(a(2))),Error::invalid_memory);
+                // The normal XAM form includes a leading caller; the
+                // observed unshifted wrapper passes four guest words.
+                const unsigned shift=unshifted_registration?0:1;
+                auto& item=registration_item(a(shift));
+                const Word cb=a(shift+1), mask=a(shift+2), aux=a(shift+3);
+                if(!unshifted_registration)require(!aux,Error::unsupported);
+                require(mask==0x800u||mask==0xffffffffu||(!cb&&!mask),Error::unsupported);
+                require(!cb||(!(cb&3u)&&m.executable(cb)),Error::invalid_memory);
                 const auto previous=item.callback;
-                item.callback=a(2);item.notify_mask=a(3);
+                item.callback=cb;item.notify_mask=mask;item.registration_aux=cb?aux:0;
                 return previous;
             }
             // Retain the separate synthetic legacy completion-only lab.
@@ -370,10 +382,18 @@ Result Bridge::dispatch(Word ordinal,Registers& r,GuestMemory& m) noexcept {
     r[3]=result.value;
     return result;
 }
+bool Bridge::get_status_registration(Word handle,StatusRegistration& out) const noexcept {
+    out={};
+    if(impl_->owner!=std::this_thread::get_id()||!impl_->started||!impl_->profile.status_callback_registration)return false;
+    auto it=impl_->items.find(handle);
+    if(it==impl_->items.end())return false;
+    out={it->second.callback,it->second.notify_mask,it->second.registration_aux};
+    return true;
+}
 bool Bridge::get_pre_send_close_registration(Word handle,CloseRegistration& out) const noexcept {
     out={};
     if(impl_->owner!=std::this_thread::get_id()||!impl_->started||
-        !impl_->profile.status_callback_registration||!impl_->arena_base)return false;
+        !impl_->profile.status_callback_registration||impl_->profile.unshifted_status_registration||!impl_->arena_base)return false;
     auto it=impl_->items.find(handle);
     if(it==impl_->items.end()||it->second.submitted||it->second.context||
        !it->second.callback||!(it->second.notify_mask&0x800u))return false;

@@ -1,6 +1,7 @@
 # Direct ReXGlue SDK binding experiment
 
-Current v0.9: [TU2 evidence and closing transaction](TU2-CALLBACK-V09.md).
+Current v0.10: [actual NRO static ABI evidence](NRO-EVIDENCE-V010.md).
+Previous v0.9: [TU2 evidence and closing transaction](TU2-CALLBACK-V09.md).
 Previous v0.8: [handle lifetime and callback registration](HANDLES-V08.md).
 The v0.5 baseline below is historical.
 

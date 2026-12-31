@@ -1,7 +1,11 @@
-# ReXGlue XHTTP experimental bridge v0.9
+# ReXGlue XHTTP experimental bridge v0.10
 31/12/2026 — Generic C++17 interoperability code; no proprietary assets or code.
 
-## Current version (v0.9)
+## Current version (v0.10)
+
+[Static evidence from the owner-provided NRO and observed wrapper corrections](integration/NRO-EVIDENCE-V010.md). 14 mapped XHTTP thunks; 12 overlap existing bindings. The registration/flag compatibility profile is opt-in only; no automatic notification dispatch.
+
+Prior v0.9:
 
 See [TU2 evidence and one-shot callback closing transaction](integration/TU2-CALLBACK-V09.md). The new host-only transaction invalidates a registered handle before dispatch and is not activated on the game. The following v0.8 notes describe the existing binding scope.
 
