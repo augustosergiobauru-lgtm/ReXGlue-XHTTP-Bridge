@@ -30,3 +30,18 @@ endif()
 
 # Save the exact archive location for CI without relying on SDK output layout.
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/runtime-archive.txt" CONTENT "$<TARGET_FILE:rexruntime>\n")
+
+# Build-only ELF link closure, with no title data or guest code. Force the
+# public SDK XHTTP symbols into the linker without calling any of them. This
+# checks the actual static SDK/transport dependency graph rather than a mock.
+# No NRO packaging or executable distribution.
+add_executable(sdk_link_only link_only.cpp)
+target_link_libraries(sdk_link_only PRIVATE rexruntime rexglue_switch_startup rex::nvk nx)
+foreach(name Startup Shutdown Open CloseHandle Connect SetStatusCallback
+    OpenRequest OpenRequestUsingMemory SendRequest ReceiveResponse QueryHeaders
+    ReadData WriteData QueryOption SetOption DoWork SetCredentials QueryAuthSchemes
+    CrackUrlW CrackUrl CreateUrl CreateUrlW ResetPerfCounters GetPerfCounters)
+  target_link_options(sdk_link_only PRIVATE "LINKER:-u,__imp__NetDll_XHttp${name}")
+endforeach()
+target_link_options(sdk_link_only PRIVATE "LINKER:--no-undefined")
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/sdk-link-only.txt" CONTENT "$<TARGET_FILE:sdk_link_only>\n")

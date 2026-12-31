@@ -62,4 +62,16 @@ jobs:
           test "$(grep -E ' T __imp__NetDll_XHttp' /tmp/runtime-symbols.txt | awk '{print $NF}' | sort -u | wc -l)" = 24
           test "$(grep -E ' T __imp__NetDll_XHttp' /tmp/runtime-symbols.txt | grep -c rex_sdk_binding)" = 16
           test "$(grep -E ' T __imp__NetDll_XHttp' /tmp/runtime-symbols.txt | grep -c xam_net)" = 8
-          echo "Actual public runtime archive compiled with 16 bridge exports and 8 original stubs. No executable, NRO or game files built."
+          echo "Actual public runtime archive compiled with 16 bridge exports and 8 original stubs. No NRO or game files built."
+      - name: Verify final SDK link closure (build-only ELF, no NRO)
+        run: |
+          cmake --build sdk-runtime-build --target sdk_link_only --parallel 2
+          elf="$(cat sdk-runtime-build/sdk-link-only.txt)"
+          test -f "$elf"
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h "$elf" | grep -E 'Class:|Machine:|Type:'
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" --defined-only "$elf" > /tmp/elf-symbols.txt
+          grep -E ' T __imp__NetDll_XHttp' /tmp/elf-symbols.txt
+          test "$(grep -cE ' T __imp__NetDll_XHttp' /tmp/elf-symbols.txt)" = 24
+          test "$(grep -E ' T __imp__NetDll_XHttp' /tmp/elf-symbols.txt | awk '{print $NF}' | sort -u | wc -l)" = 24
+          rm -f "$elf"
+          echo "SDK final link checked without title code, runtime execution, or NRO packaging."
