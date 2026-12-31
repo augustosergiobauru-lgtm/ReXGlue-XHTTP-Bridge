@@ -1,7 +1,11 @@
-# ReXGlue XHTTP experimental bridge v0.11
+# ReXGlue XHTTP experimental bridge v0.12
 31/12/2026 — Generic C++17 interoperability code; no proprietary assets or code.
 
-## Current version (v0.11)
+## Current version (v0.12)
+
+[New ReadData callsite evidence, callback timing limitations and full-port build gate](integration/XHTTP-V012.md). The nullable count argument now has an opt-in host buffered implementation retaining the real byte result and copy-time buffer metadata. No async guest callback activation, no integrated NRO: all four generated application trees are absent from the published source.
+
+## Prior version (v0.11)
 
 [Streaming and raw option subset, real HTTPS observations](integration/XHTTP-V011.md). The two remaining directly referenced export names are now covered by restricted experimental bindings: 16/24 total, 14/14 statically referenced names. This is name coverage, not proof of the full ABI or FUT operation. New flags default to off. The original guest callback is not invoked automatically; no full port executable has been built.
 

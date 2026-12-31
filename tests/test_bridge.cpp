@@ -230,7 +230,7 @@ int main(int argc,char**argv){
     assert(nf.ok(0xcc,{nreq})==1);nf.ok(0xca);
     pass("actual 401 and send context kept; no network notification fabricated");
     // Raw options and incremental upload from the independently controlled HTTPS fixture.
-    Profile stream=nro;stream.streaming_upload=true;stream.unshifted_set_option=true;stream.observe_transport=true;
+    Profile stream=nro;stream.streaming_upload=true;stream.unshifted_set_option=true;stream.observe_transport=true;stream.nullable_read_count=true;
     Fixture sf(stream,0x5000,32);sf.ok(0xc9,{0,0});
     sf.ses=sf.ok(0xcb,{sf.mem.text(0x100,"fixture-client"),1,0,0,0x10000000});
     sf.conn=sf.ok(0xcd,{sf.ses,sf.mem.text(0x200,parts.host),port,0x800000});
@@ -281,6 +281,26 @@ int main(int argc,char**argv){
     }
     assert(sent==9&&headers&&read&&done);
     pass("real HTTPS upload, header, response and read observations; no guest callback invoked");
+    auto nread=new_request("GET","/ok");
+    sf.send(nread);sf.wait(nread);
+    sf.fail(0xd4,Error::unsupported,{nread,0xb00,3,0});
+    Registers rr{};rr[3]=nread;rr[4]=0x8004;rr[5]=0xffffffff;rr[6]=0;
+    assert(sf.bridge.dispatch(0xce,rr,sf.mem).error==Error::none);
+    sf.fail(0xd4,Error::invalid_memory,{nread,0,3,0});
+    sf.ok(0xd4,{nread,0xb00,3,0});
+    sf.ok(0xd4,{nread,0xb04,3,0});
+    sf.ok(0xd4,{nread,0xb08,3,0});
+    auto nreads=sf.bridge.take_network_observations();
+    unsigned read_index=0;
+    for(auto &e:nreads.events)if(e.kind==ObservationKind::read_complete){
+        assert(e.callback==0x8004&&e.request==nread);
+        if(read_index<2)assert(e.bytes==3&&e.read_buffer==0xb00+read_index*4);
+        else assert(read_index==2&&e.bytes==0&&e.read_buffer==0);
+        ++read_index;
+    }
+    assert(read_index==3&&std::memcmp(sf.mem.data.data()+0xb00,"abc",3)==0&&
+           std::memcmp(sf.mem.data.data()+0xb04,"def",3)==0);
+    sf.ok(0xcc,{nread});pass("nullable ReadData count, real bytes and EOF metadata; no guest dispatch");
     auto sdenied=new_request("GET","/denied");sf.send(sdenied);assert(sf.wait(sdenied).status.http_status==401);
     bool actual401=false;for(auto &e:sf.bridge.take_network_observations().events)
         if(e.kind==ObservationKind::response_headers&&e.status.http_status==401)actual401=true;

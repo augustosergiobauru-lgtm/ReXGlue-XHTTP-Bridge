@@ -179,6 +179,7 @@ struct Bridge::Impl {
             (base&&!profile.status_callback_registration)||
             (profile.status_callback_registration&&profile.completion_mask)||
             (profile.unshifted_status_registration&&!profile.status_callback_registration)||
+            (profile.nullable_read_count&&(!profile.observe_transport||!profile.status_callback_registration))||
             (profile.open_flags!=0&&profile.open_flags!=0x10000000u)||
             (profile.secure_connect_flag!=0&&profile.secure_connect_flag!=0x800000u)||
             (profile.secure_request_flag!=0&&profile.secure_request_flag!=0x800000u)||
@@ -230,10 +231,10 @@ struct Bridge::Impl {
         // cannot match them. Never let an unrelated queue failure invalidate
         // the reported result of this already-committed close.
     }
-    void observe(ObservationKind kind,Word id,const Item& r,std::size_t count,const rex_http::Status& st) {
+    void observe(ObservationKind kind,Word id,const Item& r,std::size_t count,const rex_http::Status& st,Word read_buffer=0) {
         if(!profile.observe_transport||!items.count(r.session))return;
         if(observations.events.size()>=256){observations.overflow=true;return;}
-        try{observations.events.push_back({kind,id,r.context,r.callback,r.notify_mask,count,st});}
+        try{observations.events.push_back({kind,id,r.context,r.callback,r.notify_mask,count,st,read_buffer});}
         catch(...){observations.overflow=true;}
     }
     void sample_transport(){
@@ -418,12 +419,23 @@ struct Bridge::Impl {
             auto& r=get(a(1),Kind::request);
             require(status(r).state==State::completed,Error::not_ready);
             require(a(3)<=1024*1024);
-            range(m,a(4),4,true);range(m,a(2),a(3),true);
-            require(!overlap(a(2),a(3),a(4),4),Error::invalid_memory);
+            if(a(4)){
+                range(m,a(4),4,true);
+                require(!overlap(a(2),a(3),a(4),4),Error::invalid_memory);
+            }else{
+                // A raw nullable count is observed in one title callsite.
+                // Do not accept it unless the real read result can be retained.
+                require(profile.nullable_read_count&&r.callback&&
+                        (r.notify_mask&0x80000u)&&items.count(r.session),Error::unsupported);
+                require(!observations.overflow&&observations.events.size()<256,Error::not_ready);
+                observations.events.reserve(observations.events.size()+1);
+            }
+            range(m,a(2),a(3),true);
             auto data=http.read(r.host,a(3));
             if(!data.empty())m.write(a(2),data.data(),data.size());
-            put32(m,a(4),Word(data.size()));
-            observe(ObservationKind::read_complete,a(1),r,data.size(),http.status(r.host));return 1;
+            if(a(4))put32(m,a(4),Word(data.size()));
+            observe(ObservationKind::read_complete,a(1),r,data.size(),http.status(r.host),
+                    data.empty()?0:a(2));return 1;
         }
         case 0xdc: { // Public URL layout candidate, explicit experimental opt-in.
             require(profile.url_components,Error::unsupported);

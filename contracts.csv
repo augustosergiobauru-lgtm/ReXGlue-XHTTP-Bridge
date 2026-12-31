@@ -10,7 +10,7 @@ ordinal,export,argument_count_candidate,arguments,return_width_candidate,public_
 0xd1,NetDll_XHttpSendRequest,8,caller; request; headers; headers_length; optional; optional_length; total_length; context,32-bit,Rust,candidate_not_guest_validated
 0xd2,NetDll_XHttpReceiveResponse,3,caller; request; reserved,32-bit,Rust,candidate_not_guest_validated
 0xd3,NetDll_XHttpQueryHeaders,7,caller; request; level; name; buffer_ptr; length_ptr; index,32-bit,Rust,candidate_not_guest_validated
-0xd4,NetDll_XHttpReadData,5,caller; request; buffer_ptr; length; read_count_ptr,32-bit,Rust,candidate_not_guest_validated
+0xd4,NetDll_XHttpReadData,5,caller; request; buffer_ptr; length; nullable_read_count_ptr,32-bit,supplied NRO and XeniOS source,buffered_subset_static_wrapper_not_guest_validated
 0xd5,NetDll_XHttpWriteData,5,caller; request; buffer; length; optional_written_ptr,32-bit,XeniOS source and supplied NRO,streaming_subset_static_wrapper_not_guest_validated
 0xd6,NetDll_XHttpQueryOption,5,caller; handle; option; value_ptr; length_ptr,32-bit,XeniOS hardware corpus,callback_option_observed_not_TU2_validated
 0xd7,NetDll_XHttpSetOption,4 (observed unshifted variant),handle; option; value_ptr; length,32-bit,supplied NRO and XeniOS source,raw_option_subset_static_wrapper_not_guest_validated

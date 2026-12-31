@@ -54,6 +54,9 @@ struct Profile {
     bool unshifted_set_option = false;
     bool streaming_upload = false;
     bool observe_transport = false;
+    // Experimental buffered read with omitted count, only with an active
+    // read-completion registration and observation consumer. Not async ABI.
+    bool nullable_read_count = false;
 };
 struct StatusRegistration { Word callback=0, mask=0, auxiliary=0; };
 // Host observations, not guest notification ABI or an authentication result.
@@ -63,6 +66,7 @@ struct NetworkObservation {
     Word request, context, callback, mask;
     std::size_t bytes;
     rex_http::Status status;
+    Word read_buffer=0; // address at copy time only; no later dereference permitted
 };
 struct ObservationBatch { std::vector<NetworkObservation> events; bool overflow=false; };
 struct CloseRegistration { Word handle=0, callback=0, mask=0; };
