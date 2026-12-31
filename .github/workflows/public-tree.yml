@@ -1,0 +1,55 @@
+name: Prepare public port source tree inventory
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/public-tree.yml
+      - integration/verify-port-input.py
+permissions:
+  contents: read
+jobs:
+  public-tree:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-tree
+          persist-credentials: false
+          sparse-checkout: |
+            sdk
+            app/cmake
+            app/config
+            tools/switch/cmake
+      - name: Assemble public build prerequisites and check exact missing inputs
+        run: |
+          mkdir -p tree-evidence
+          git -C public-tree rev-parse HEAD > tree-evidence/upstream-revision.txt
+          test "$(cat tree-evidence/upstream-revision.txt)" = 8695245484c6520319bf0694491c223954b60bee
+          git -C public-tree ls-tree -r --name-only HEAD sdk app/cmake app/config app/CMakeLists.txt app/renut_manifest.toml tools/switch/cmake > tree-evidence/tracked-build-paths.txt
+          test -f public-tree/tools/switch/cmake/switch-devkitA64.cmake
+          test -f public-tree/sdk/CMakeLists.txt
+          test -f public-tree/app/renut_manifest.toml
+          rc=0
+          python3 integration/verify-port-input.py public-tree > tree-evidence/port-readiness.json || rc=$?
+          cat tree-evidence/port-readiness.json
+          test "$rc" = 2
+          python3 - <<'PY'
+          import json
+          r = json.load(open('tree-evidence/port-readiness.json'))
+          assert r['status'] == 'blocked', r
+          assert not r['missing_manifest_outputs'], r
+          assert set(r['missing_files']) == {'app/generated/rexglue.cmake', 'app/generated/sources.cmake'}, r
+          assert set(r['missing_generated_cpp']) == {'app/generated', 'app/generated_cards', 'app/generated_powdll', 'app/generated_footballcompeng'}, r
+          print('Public input presence verified; complete application tree remains unavailable. No generated title files created.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-build-tree-inventory
+          path: tree-evidence/
+          retention-days: 7
+          if-no-files-found: error
