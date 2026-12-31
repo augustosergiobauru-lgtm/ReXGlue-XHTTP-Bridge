@@ -32,7 +32,7 @@ jobs:
             tools/switch/cmake
       - name: Install Switch dependencies
         run: |
-          dkp-pacman -S --needed --noconfirm switch-curl switch-deko3d
+          dkp-pacman -S --needed --noconfirm switch-curl deko3d
           if ! command -v cmake || ! command -v ninja || ! command -v pkg-config; then
             apt-get update
             apt-get install -y cmake ninja-build pkg-config
