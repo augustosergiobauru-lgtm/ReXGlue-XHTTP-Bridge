@@ -48,13 +48,13 @@ Requires g++ C++17, pkg-config, libcurl with TLS, Python 3 and OpenSSL. Tests cr
 
     bash build-switch.sh
 
-Requires full devkitPro, devkitA64, libnx and switch-curl (libcurl >=7.69). In a devkitPro environment install needed packages using dkp-pacman. Target output is a STATIC archive build-switch/librex_xhttp_bridge.a, not an NRO; the full port must link this archive and curl/TLS dependencies, initialize its approved network backend and trust store, and adopt the real memory/callback interfaces. The supplied GitHub Actions workflow is an **unexecuted** optional build recipe for a separate repository. It must not be run in the original FIFA16 project. The local cross-build preflight actually ran and exited 2 because devkitA64 is absent (see tests/SWITCH-BUILD.txt). No Switch-target object/archive was produced. Host archive is not compatible with Switch; intentionally not included.
+Requires full devkitPro, devkitA64, libnx and switch-curl (libcurl >=7.69). In a devkitPro environment install needed packages using dkp-pacman. Target output is a STATIC archive build-switch/librex_xhttp_bridge.a, not an NRO; the full port must link this archive and curl/TLS dependencies, initialize its approved network backend and trust store, and adopt the real memory/callback interfaces. The local cross-build preflight exited 2 because devkitA64 is absent (see tests/SWITCH-BUILD.txt). A separate public repository then ran the supplied GitHub Actions workflow successfully with devkitA64: both objects are ELF64 AArch64, packaged as librex_xhttp_bridge.a. The downloaded artifact digest and local readelf verification are documented in tests/REMOTE-SWITCH-BUILD.txt. This is a compiled Switch-target static archive, not a linked runtime/NRO; it still cannot be installed on a Switch. Host archive is not compatible with Switch and is intentionally not included.
 
 ## Next implementation in an authorized SDK fork
 
 1. Bind the provided PPCContext adapter to original ReXGlue exports only after validating actual argument flags, return/error semantics and guest memory mapping/pinning.
 2. Add a proper SDK scheduler callback dispatcher and header/option handling; verify permissions and unchanged auth/licensing.
-3. Build first for devkitA64, verify ELF AArch64 objects, link a runtime that the port can use, then test with an authorized service on real Switch. Do not claim FUT works on the basis of HTTPS transport alone.
+3. Use the verified devkitA64 static archive, link a runtime that the port can use, then test with an authorized service on real Switch. Do not claim FUT works on the basis of HTTPS transport alone.
 
 Public sources (checked against the live SDK):
 - https://github.com/Spawnn-7/FIFA-16-nx/blob/main/sdk/src/kernel/xam/xam_net.cpp#L1378-L1401
@@ -63,4 +63,4 @@ Public sources (checked against the live SDK):
 - https://github.com/Spawnn-7/FIFA-16-nx/blob/main/sdk/include/rex/system/xmemory.h
 - https://docs.rs/xbox360-sys/0.2.0/src/xbox360_sys/xam.rs.html#1357-1503
 
-All code lives in this independent workspace. No original files and no existing remote repositories were modified.
+The code is published only in the new independent repository https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge. No original game files or pre-existing remote repositories were modified.
