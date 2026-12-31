@@ -23,9 +23,31 @@ struct Api {
     bool ordinary_virtual(Heap& h){return h.heap_type()==rex::memory::HeapType::kGuestVirtual;}
     std::unique_lock<std::recursive_mutex> lease(Heap& h){return h.AcquireExperimentalVirtualIoLease();}
     bool accessible(Heap& h,Word a,Word end,bool write){
-        const auto access=h.QueryRangeAccess(a,end);
-        return access==rex::memory::PageAccess::kReadWrite||
-            (!write&&access==rex::memory::PageAccess::kReadOnly);
+        // QueryRangeAccess checks guest protection bits. It is insufficient
+        // alone: also check commitment and actual host mapping permissions.
+        using namespace rex::memory;
+        const auto permitted=[&](PageAccess access){
+            return access==PageAccess::kReadWrite||(!write&&access==PageAccess::kReadOnly);
+        };
+        if(!permitted(h.QueryRangeAccess(a,end)))return false;
+        const auto page=h.page_size();
+        if(!page||(page&(page-1)))return false;
+        std::uint64_t cursor=a&~(page-1u);
+        while(cursor<=end){
+            HeapAllocationInfo info{};
+            if(!h.QueryRegionInfo(Word(cursor),&info)||!(info.state&kMemoryAllocationCommit))return false;
+            // Switch maps guest pages through RexGm; independently check the
+            // actual host access for the requested page, not just guest bits.
+            // Do not accept mismatched/MMIO/no-access host pages.
+            const std::uint64_t begin=cursor<a?a:cursor;
+            const std::uint64_t stop=cursor+page-1<end?cursor+page-1:end;
+            std::size_t length=std::size_t(stop-begin+1),actual=length;
+            PageAccess host_access=PageAccess::kNoAccess;
+            if(!rex::memory::QueryProtect(memory.TranslateVirtual(Word(begin)),actual,host_access)
+               ||actual<length||!permitted(host_access))return false;
+            cursor+=page;
+        }
+        return true;
     }
     std::uint8_t* translate(Word a){return memory.TranslateVirtual(a);}
     void mark_write(const void* p,std::size_t n){rex::memory::MarkExportWrite(p,n);}

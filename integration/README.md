@@ -15,7 +15,7 @@ The existing v0.2 HTTPS bridge is unchanged.
   DISPOSABLE checkout only. With no build flag the SDK retains original stubs.
 - ScopedMemory holds one ordinary guest virtual heap's recursive mapping mutex
   from first valid range to end of dispatch, checks every range via
-  QueryRangeAccess, and calls MarkExportWrite after copying bytes. It does not
+  QueryRangeAccess, committed page state, and SDK host permission query, and calls MarkExportWrite after copying bytes. It does not
   expose physical or XEX heaps, cross-heap access, or guest callback execution.
   Guest-owned buffers must remain stable by the guest caller's contract; the
   title lifecycle must quiesce memory resets/teardown. No SDK-wide lifecycle

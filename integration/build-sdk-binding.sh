@@ -9,7 +9,7 @@ python3 integration/prepare-sdk.py --sdk-copy "$sdk"
 # Actual public SDK headers, not a mock. Keep the SDK source in the disposable
 # checkout; only the bridge object and explicitly authored integration code ship.
 mkdir -p build-integration
-flags=(-std=gnu++23 -O2 -g -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -D__SWITCH__ -DREX_XHTTP_EXPERIMENTAL_BINDING=1 -Iinclude -Iintegration -isystem "$sdk/switch_compat" -I"$sdk/include" -I"$sdk/thirdparty/fmt/include" -I"$sdk/thirdparty/spdlog/include" -I"$sdk/thirdparty/simde" -I"$sdk/thirdparty/utfcpp/source" -I"$DEVKITPRO/libnx/include" -I"$DEVKITPRO/portlibs/switch/include")
+flags=(-std=gnu++23 -O2 -g -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -D__SWITCH__ -DREX_XHTTP_EXPERIMENTAL_BINDING=1 -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL -DSPDLOG_NO_TZ_OFFSET -Iinclude -Iintegration -isystem "$sdk/switch_compat" -I"$sdk/include" -I"$sdk/thirdparty/fmt/include" -I"$sdk/thirdparty/spdlog/include" -I"$sdk/thirdparty/simde" -I"$sdk/thirdparty/utfcpp/source" -I"$DEVKITPRO/libnx/include" -I"$DEVKITPRO/portlibs/switch/include")
 "$bin/aarch64-none-elf-g++" "${flags[@]}" -c integration/rex_sdk_binding.cpp -o build-integration/rex_sdk_binding.o
 "$bin/aarch64-none-elf-readelf" -h build-integration/rex_sdk_binding.o | grep -E 'Class:|Machine:'
 "$bin/aarch64-none-elf-nm" --defined-only build-integration/rex_sdk_binding.o | grep -E ' T __imp__NetDll_XHttp'
