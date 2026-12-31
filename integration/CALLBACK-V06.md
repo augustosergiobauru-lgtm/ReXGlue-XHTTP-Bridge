@@ -45,3 +45,7 @@ No credentials, license or certificate checks are changed.
 Validation: four host gate test groups passed with a mock backend; real SDK
 translation-unit ARM64 compilation and partial link are checked by CI.
 No original callback, game connection or final NRO has been validated.
+
+## Verified CI results
+- [ARM64 SDK partial link](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/52985904238): successful against pinned actual SDK headers and networking translation unit, 24 distinct exports, 12 experimental raw bindings and 12 original stubs. The callback helper compiles in the binding unit; the actual SDK dispatcher is not executed or fully linked in this test.
+- [CMake and host callback gate tests](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/52985904240): successful, four host callback gate groups, three CMake cases. No TU2 callback ABI was inferred.
