@@ -30,3 +30,6 @@ Place after rexglue_setup_target(renut ...). Build opt-in only. The helper restr
 4. A maintainer-run authorized full link using the exact build tree, and whether the platform already supplies a trusted CA store.
 
 No request for copyrighted game code, generated binaries, account credentials, keys, or bypass of authentication.
+
+## Verified static HTTPS transport link
+CI run 52929885291 passed: https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/52929885291. The transport and actual Switch curl/libnx static dependencies linked into an ELF64 AArch64 build-only executable, using the port's ARM64 compile/link flags. No NRO or game content was generated; no TLS connection, callback, SDK full link or FUT operation was executed. Earlier failed attempts identified missing libnx include and mismatched ARM64 link flags, both corrected.
