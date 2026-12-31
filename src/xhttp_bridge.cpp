@@ -156,6 +156,7 @@ struct Bridge::Impl {
         Word context=0;
         bool submitted=false;
         Word callback=0;
+        Word notify_mask=0;
         std::string agent;
     };
     Profile profile;
@@ -164,38 +165,58 @@ struct Bridge::Impl {
     std::unordered_map<Word,Item> items;
     std::vector<Completion> events;
     Word next=1;
+    Word arena_base=0, arena_slots=0;
     bool started=false;
     rex_http::UrlParts allowed;
-    explicit Impl(Profile p):profile(std::move(p)) {
+    explicit Impl(Profile p, Word base, Word slots):profile(std::move(p)),arena_base(base),arena_slots(slots) {
+        if((base==0)!=(slots==0)||(base&31u)||slots>65536||
+            std::uint64_t(base)+std::uint64_t(slots)*32>std::uint64_t(std::numeric_limits<Word>::max())+1||
+            (base&&!profile.status_callback_registration)||
+            (profile.status_callback_registration&&profile.completion_mask))
+            throw std::invalid_argument("invalid handle arena or callback profile");
         if(profile.enabled){
             allowed=rex_http::Runtime::parse_https_url(profile.allowed_origin);
             if(allowed.path!="/"||!allowed.query.empty())throw std::invalid_argument("expected HTTPS origin");
         }
     }
     Word add(Kind kind, rex_http::Handle h, Word parent, Word session){
-        require(next!=0 && next!=std::numeric_limits<Word>::max(), Error::internal);
-        auto id=next++;
-        try{items.emplace(id,Item{kind,h,parent,kind==Kind::session?id:session,0,false,0,{}});}
-        catch(...){http.close(h);throw;}
-        return id;
+        try {
+            require(next!=0 && next!=std::numeric_limits<Word>::max(),Error::internal);
+            require(!arena_base||next<=arena_slots,Error::internal);
+            auto id=arena_base?arena_base+(next-1)*32:next;
+            ++next; // Never reissue an old handle, even after shutdown.
+            Item item{kind,h,parent,kind==Kind::session?id:session,0,false,0,0,{}};
+            if(parent){
+                const auto& source=items.at(parent);
+                item.callback=source.callback;
+                item.notify_mask=source.notify_mask;
+                item.agent=source.agent;
+            }
+            items.emplace(id,std::move(item));
+            return id;
+        }catch(...){http.close(h);throw;}
     }
     Item& get(Word id,Kind kind){
         auto it=items.find(id);require(it!=items.end()&&it->second.kind==kind,Error::invalid_handle);return it->second;
     }
+    Item& registration_item(Word id){
+        auto it=items.find(id);require(it!=items.end(),Error::xhttp_incorrect_handle);return it->second;
+    }
     void close(Word id) {
         auto it=items.find(id);require(it!=items.end(),Error::invalid_handle);
-        std::vector<Word> children;
-        for(const auto& entry:items)if(entry.second.parent==id)children.push_back(entry.first);
-        for(auto child:children)close(child);
         http.close(it->second.host);
         items.erase(id);
-        events.erase(std::remove_if(events.begin(),events.end(),[&](const Completion& e){return e.request==id;}),events.end());
-        // Remove terminal notices from handles explicitly closed.
+        // Descendants remain allocated. A closed session stops delivery of
+        // its event mailbox; descendants can still be closed individually.
+        events.erase(std::remove_if(events.begin(),events.end(),[&](const Completion& e){
+            return e.request==id||e.session==id;
+        }),events.end());
         harvest();
     }
     void harvest() {
         for(const auto& e:http.take_events()) {
             for(const auto& kv:items) if(kv.second.kind==Kind::request&&kv.second.host==e.request) {
+                if(!items.count(kv.second.session))break;
                 require(events.size()<128,Error::internal);
                 events.push_back({kv.first,kv.second.session,kv.second.context,kv.second.callback,e.status});
                 break;
@@ -203,8 +224,7 @@ struct Bridge::Impl {
         }
     }
     void shutdown(){
-        std::vector<Word> roots;for(const auto& entry:items)if(entry.second.kind==Kind::session)roots.push_back(entry.first);
-        for(auto h:roots)close(h);
+        while(!items.empty())close(items.begin()->first);
         events.clear();started=false;
     }
     rex_http::Status status(Item& i) {
@@ -227,7 +247,7 @@ struct Bridge::Impl {
             require(a(2)==profile.direct_access&&!a(3)&&!a(4)&&!a(5),Error::unsupported);
             // The underlying poll is global; reject a second session rather
             // than pretending DoWork has per-session scheduling semantics.
-            require(std::none_of(items.begin(),items.end(),[](const auto& e){return e.second.kind==Kind::session;}),Error::unsupported);
+            require(items.empty(),Error::unsupported);
             auto agent=a(1)?cstr(m,a(1),1024):std::string{};
             require(std::none_of(agent.begin(),agent.end(),[](unsigned char c){return c<32||c==127;}));
             auto id=add(Kind::session,http.open_session(profile.tls),0,0);
@@ -241,14 +261,35 @@ struct Bridge::Impl {
             require(h==allowed.host&&a(3)==port,Error::unsupported);
             return add(Kind::connection,http.connect(s.host,profile.allowed_origin),a(1),a(1));
         }
-        case 0xce: { // Experimental completion notification registration.
+        case 0xce: { // SetStatusCallback, five scalar PPC arguments.
+            if(profile.status_callback_registration){
+                auto& item=registration_item(a(1));
+                require(!a(4),Error::unsupported);
+                require(a(3)==0x800u||a(3)==0xffffffffu||(!a(2)&&!a(3)),Error::unsupported);
+                require(!a(2)||(!(a(2)&3u)&&m.executable(a(2))),Error::invalid_memory);
+                const auto previous=item.callback;
+                item.callback=a(2);item.notify_mask=a(3);
+                return previous;
+            }
+            // Retain the separate synthetic legacy completion-only lab.
             auto& r=get(a(1),Kind::request);
             require(profile.completion_mask!=0&&a(3)==profile.completion_mask&&!a(4)&&!r.submitted,Error::unsupported);
             require(!a(2)||m.executable(a(2)),Error::invalid_memory);
-            auto previous=r.callback;r.callback=a(2);return previous;
+            auto previous=r.callback;r.callback=a(2);r.notify_mask=a(3);return previous;
+        }
+        case 0xd6: { // QueryOption(1): only registered callback address.
+            require(profile.status_callback_registration,Error::unsupported);
+            require(a(2)==1,Error::unsupported);
+            auto& item=registration_item(a(1));
+            range(m,a(4),4,true);
+            auto len=get32(m,a(4));
+            if(len<4){put32(m,a(4),4);throw Failure{Error::insufficient_buffer};}
+            range(m,a(3),4,true);require(!overlap(a(3),4,a(4),4),Error::invalid_memory);
+            put32(m,a(3),item.callback);put32(m,a(4),4);return 1;
         }
         case 0xcf: { // OpenRequest: explicit HTTPS only.
             auto& c=get(a(1),Kind::connection);
+            require(items.count(c.session),Error::not_ready);
             require(!a(4)&&!a(5)&&!a(6)&&a(7)==profile.secure_request_flag,Error::unsupported);
             auto method=cstr(m,a(2),32),path=cstr(m,a(3),8192);
             return add(Kind::request,http.open_request(c.host,method,path),a(1),c.session);
@@ -256,6 +297,7 @@ struct Bridge::Impl {
         case 0xd1: { // SendRequest: complete body only, copies guest buffers.
             auto& r=get(a(1),Kind::request);
             require(!r.submitted,Error::invalid_argument);
+            require(items.count(r.parent)&&items.count(r.session),Error::not_ready);
             require(a(5)==a(6)&&a(5)<=1024*1024,Error::unsupported);
             require(a(3)<=65536||a(3)==0xffffffffu,Error::invalid_argument);
             if(!a(2))require(a(3)==0,Error::invalid_memory);
@@ -270,7 +312,7 @@ struct Bridge::Impl {
                     if(key=="user-agent")has_agent=true;
                     http.add_header(r.host,h.first,h.second);
                 }
-                const auto& agent=get(r.session,Kind::session).agent;
+                const auto& agent=r.agent;
                 if(!has_agent&&!agent.empty())http.add_header(r.host,"User-Agent",agent);
                 if(!body.empty())http.write(r.host,body.data(),body.size());
                 r.context=a(7);http.send(r.host);r.submitted=true;
@@ -313,7 +355,7 @@ struct Bridge::Impl {
         }
     }
 };
-Bridge::Bridge(Profile p):impl_(std::make_unique<Impl>(std::move(p))){}
+Bridge::Bridge(Profile p,Word base,Word slots):impl_(std::make_unique<Impl>(std::move(p),base,slots)){}
 Bridge::~Bridge()=default;
 Result Bridge::dispatch(Word ordinal,Registers& r,GuestMemory& m) noexcept {
     Result result;
@@ -325,6 +367,13 @@ Result Bridge::dispatch(Word ordinal,Registers& r,GuestMemory& m) noexcept {
     catch(...){result.error=Error::internal;}
     r[3]=result.value;
     return result;
+}
+bool Bridge::pre_send_close_registration(Word handle,Word callback,Word mask) const noexcept {
+    if(impl_->owner!=std::this_thread::get_id()||!impl_->profile.status_callback_registration||
+        !impl_->arena_base||!callback||!(mask&0x800u))return false;
+    auto it=impl_->items.find(handle);
+    return it!=impl_->items.end()&&!it->second.submitted&&it->second.context==0&&
+        it->second.callback==callback&&it->second.notify_mask==mask;
 }
 std::vector<Completion> Bridge::take_completions(){
     if(impl_->owner!=std::this_thread::get_id())throw std::logic_error("wrong owner thread");

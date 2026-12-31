@@ -1,4 +1,5 @@
 #include "xhttp_notification.hpp"
+#include "guest_handle_arena.hpp"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -18,6 +19,13 @@ struct Memory : GuestMemory {
     }
 };
 int main(){
+    auto pool=initialize_guest_handle_arena(0x82000000,2);
+    assert(pool.size()==64&&pool[4]==0x82&&pool[7]==0&&pool[36]==0x82&&pool[39]==0x20);
+    for(auto pair:{std::pair<Word,Word>{0,1},{0x82000001,1},{0xffffffe0,2},{0x82000000,0},{0x82000000,65537}}){
+        bool rejected=false;try{(void)initialize_guest_handle_arena(pair.first,pair.second);}catch(const std::invalid_argument&){rejected=true;}
+        assert(rejected);
+    }
+    std::cout<<"PASS guest arena source-model BE self words, alignment and bounds\n";
     Memory m;m.data[6]=0x20; // BE 0x2000 at handle + 4.
     CallbackContract c{true,0x82000100,5,256};
     XhttpNotification n{0x2000,0,XhttpNotificationStatus::handle_closing,0x2004,4};

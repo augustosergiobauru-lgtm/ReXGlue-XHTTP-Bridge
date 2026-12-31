@@ -24,7 +24,7 @@ struct Fixture {
     Memory mem;
     Bridge bridge;
     Word ses=0,conn=0;
-    explicit Fixture(Profile p):bridge(std::move(p)){}
+    explicit Fixture(Profile p,Word base=0,Word slots=0):bridge(std::move(p),base,slots){}
     Result call(Word ord,std::initializer_list<Word> args={}){
         Registers r{};r[1]=0x12345678ull;r[12]=0x1234abcdull;r[3]=1;
         unsigned pos=4;for(auto x:args){assert(pos<=10);r[pos++]=x;}
@@ -147,7 +147,55 @@ int main(int argc,char**argv){
     auto cb=f.req("GET","/ok");f.ok(0xce,{cb,0x8000,0x40000000,0});f.send(cb);f.ok(0xcc,{cb});f.ok(0xd8,{f.ses,0});for(auto x:f.bridge.take_completions())assert(x.request!=cb);pass("close suppresses stale callbacks");
     f.fail(0xd7,Error::unsupported,{h,0,0,0});f.fail(0xd9,Error::unsupported,{h,0,0,0});pass("unknown options and credential flows fail closed");
     std::atomic<bool> blocked=false;std::thread t([&]{blocked=f.call(0xd8,{f.ses,0}).error==Error::wrong_thread;});t.join();assert(blocked);pass("thread ownership");
-    f.ok(0xcc,{f.ses});f.fail(0xd4,Error::invalid_handle,{h,0x710,16,0x700});f.ok(0xca);pass("cascade close and shutdown");
+    f.ok(0xcc,{f.ses});assert(f.status(h)==200);f.fail(0xd8,Error::invalid_handle,{f.ses,0});
+    f.ok(0xcc,{f.conn});assert(f.ok(0xcc,{h})==1);f.fail(0xcc,Error::invalid_handle,{h});
+    f.fail(0xcb,Error::unsupported,{0,1,0,0,0});f.ok(0xca);pass("independent close, orphan cleanup and shutdown");
+    // No network traffic is needed for the measured registration cases.
+    Profile reg=p;reg.completion_mask=0;reg.status_callback_registration=true;
+    Fixture q(reg,0x4000,16);
+    q.ok(0xc9,{0,0});q.ses=q.ok(0xcb,{q.mem.text(0x100,"fixture-client"),1,0,0,0});
+    assert(q.ses==0x4000);
+    assert(q.ok(0xce,{q.ses,0x8000,0xffffffffu,0})==0);
+    assert(q.ok(0xce,{q.ses,0x8004,0x800u,0})==0x8000);
+    q.fail(0xce,Error::xhttp_incorrect_handle,{0x1234,0x8000,0x800,0});
+    q.fail(0xce,Error::invalid_memory,{q.ses,0x8001,0x800,0});
+    q.fail(0xce,Error::invalid_memory,{q.ses,0x7774,0x800,0});
+    q.fail(0xce,Error::unsupported,{q.ses,0x8000,0x4000,0});
+    q.fail(0xce,Error::unsupported,{q.ses,0x8000,0x800,1});
+    pass("XHTTP registration previous value, observed masks, invalid handle, executable and reserved checks");
+    auto query=[&](Word id){q.mem.put(0x600,4);assert(q.ok(0xd6,{id,1,0x610,0x600})==1);assert(q.mem.get(0x600)==4);return q.mem.get(0x610);};
+    q.conn=q.ok(0xcd,{q.ses,q.mem.text(0x200,parts.host),port,0});assert(q.conn==0x4020);
+    assert(q.bridge.pre_send_close_registration(q.conn,0x8004,0x800));
+    assert(!q.bridge.pre_send_close_registration(q.conn,0x8000,0x800));
+    assert(!q.bridge.pre_send_close_registration(q.conn,0x8004,0xffffffffu));
+    assert(query(q.conn)==0x8004);
+    assert(q.ok(0xce,{q.ses,0x8000,0x800,0})==0x8004);
+    auto qr=q.req("GET","/ok");assert(qr==0x4040&&query(qr)==0x8004);
+    assert(query(q.ses)==0x8000&&query(q.conn)==0x8004);
+    assert(q.ok(0xce,{q.conn,0,0,0})==0x8004);
+    assert(query(q.conn)==0&&query(qr)==0x8004);
+    pass("registration copied at child creation, parent updates do not rewrite child");
+    q.mem.put(0x600,2);q.mem.put(0x610,0xabcdef);
+    q.fail(0xd6,Error::insufficient_buffer,{qr,1,0x610,0x600});
+    assert(q.mem.get(0x600)==4&&q.mem.get(0x610)==0xabcdef);
+    q.fail(0xd6,Error::invalid_memory,{qr,1,0x600,0x600});
+    q.fail(0xd6,Error::unsupported,{qr,2,0x610,0x600});
+    pass("QueryOption(1) big-endian bounded output only");
+    q.ok(0xcc,{q.conn});assert(query(qr)==0x8004);
+    q.fail(0xd1,Error::not_ready,{qr,0,0,0,0,0,0}); // no inferred orphan network semantics
+    q.ok(0xcc,{qr});assert(!q.bridge.pre_send_close_registration(qr,0x8004,0x800));q.fail(0xce,Error::xhttp_incorrect_handle,{qr,0x8000,0x800,0});
+    q.ok(0xcc,{q.ses});assert(q.bridge.take_completions().empty());q.ok(0xca);
+    pass("measured connection-first closure; child remains valid until explicit close");
+    q.ok(0xc9,{0,0});auto qs2=q.ok(0xcb,{0,1,0,0,0});assert(qs2==0x4060);
+    q.ok(0xcc,{qs2});q.ok(0xca);pass("guest arena slot not reused across startup/shutdown");
+    Fixture exhausted(reg,0x5000,1);exhausted.ok(0xc9,{0,0});
+    auto single=exhausted.ok(0xcb,{0,1,0,0,0});
+    exhausted.ok(0xcc,{single});exhausted.fail(0xcb,Error::internal,{0,1,0,0,0});exhausted.ok(0xca);
+    pass("bounded guest arena exhaustion fails closed");
+    Profile disabled=p;disabled.completion_mask=0;Fixture no_reg(disabled);no_reg.init(parts.host,port);
+    no_reg.fail(0xce,Error::invalid_handle,{no_reg.ses,0x8000,0x800,0});
+    no_reg.fail(0xd6,Error::unsupported,{no_reg.ses,1,0x610,0x600});
+    pass("registration opt-in disabled by default");
     Profile invalid=p;invalid.tls.ca_file=argv[3];Fixture u(invalid);u.init(parts.host,port);auto hu=u.req("GET","/ok");u.send(hu);auto eu=u.wait(hu);assert(eu.status.state==rex_http::State::failed&&eu.status.http_status==0);u.fail(0xd2,Error::transport_failure,{hu,0});pass("untrusted CA rejected via bridge");
     Profile mismatch=p;mismatch.allowed_origin="https://127.0.0.1:"+std::to_string(port);Fixture w(mismatch);w.init("127.0.0.1",port);auto hw=w.req("GET","/ok");w.send(hw);auto ew=w.wait(hw);assert(ew.status.state==rex_http::State::failed&&ew.status.http_status==0);w.fail(0xd2,Error::transport_failure,{hw,0});pass("wrong certificate hostname rejected via bridge");
     std::cout<<"ALL BRIDGE TESTS PASSED\n";

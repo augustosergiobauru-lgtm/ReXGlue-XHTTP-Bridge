@@ -1,4 +1,7 @@
-# Direct ReXGlue SDK binding experiment v0.5
+# Direct ReXGlue SDK binding experiment
+
+Current v0.8: [handle lifetime and callback registration](HANDLES-V08.md).
+The v0.5 baseline below is historical.
 
 The SDK reference is pinned to the public source commit
 8695245484c6520319bf0694491c223954b60bee of Spawnn-7/FIFA-16-nx.

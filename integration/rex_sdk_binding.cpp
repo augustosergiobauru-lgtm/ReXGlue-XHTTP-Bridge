@@ -1,6 +1,7 @@
 // Optional integration TU for the public ReXGlue SDK, not an original game.
 #include "rex_sdk_binding.hpp"
 #include "sdk_memory_adapter.hpp"
+#include "guest_handle_arena.hpp"
 #include "last_error.hpp"
 #include "rex_context_adapter.hpp"
 #include <rex/hook.h>
@@ -61,6 +62,18 @@ thread_local rex::system::XThread* owner=nullptr;
 thread_local rex::runtime::ThreadState* thread_state=nullptr;
 thread_local rex::memory::Memory* owner_memory=nullptr;
 thread_local bool in_export=false;
+thread_local bool in_callback=false;
+thread_local bool registration_enabled=false;
+thread_local Word arena_base=0;
+constexpr Word arena_slots=4096;
+bool registered_callback(Word address) noexcept {
+    try {
+        auto* ks=rex::system::kernel_state();
+        return address&&!(address&3u)&&ks&&owner_memory&&ks->memory()==owner_memory&&
+            ks->function_dispatcher()&&ks->function_dispatcher()->memory()==owner_memory&&
+            ks->function_dispatcher()->GetFunction(address)!=nullptr;
+    }catch(...){return false;}
+}
 thread_local CallbackGate callback_gate;
 void fail(PPCContext& ctx,Word code) noexcept {
     ctx.r3.u64=0;
@@ -78,10 +91,12 @@ void call(Word ordinal,PPCContext& ctx,std::uint8_t* base) noexcept {
     Api api{*owner_memory};
     // The lease is destroyed before updating the thread's last error.
     Result result;
-    {ScopedMemory<Api> memory(api);result=dispatch_rex_context(*binding,ordinal,ctx,memory);}
+    {ScopedMemory<Api> memory(api,registration_enabled?registered_callback:nullptr);result=dispatch_rex_context(*binding,ordinal,ctx,memory);}
     // A real error is not replaced with a fabricated success; normal successful
     // calls leave the pre-existing thread-local LastError untouched.
     if(result.error!=Error::none)rex::system::XThread::SetLastError(last_error(result.error));
+    else if(registration_enabled&&(ordinal==0xce||ordinal==0xd6))
+        rex::system::XThread::SetLastError(0); // measured successful registration/query
 }
 }
 bool attach(Profile profile) noexcept {
@@ -91,20 +106,45 @@ bool attach(Profile profile) noexcept {
     if(!current||!ts)return false;
     auto* ks=rex::system::kernel_state();
     if(!ks||!ks->memory())return false;
+    Word allocated=0;
     try{
-        binding=std::make_unique<Bridge>(std::move(profile));
+        const bool registration=profile.status_callback_registration;
+        if(registration){
+            // Allocate once outside exports: no cross-heap allocation while
+            // guest buffers are leased. Source-model size, +4 BE self word.
+            // Slots are not reused before detach, preventing stale handles.
+            allocated=ks->memory()->SystemHeapAlloc(arena_slots*guest_slot_bytes,guest_slot_bytes);
+            if(!allocated) return false;
+            auto initial=initialize_guest_handle_arena(allocated,arena_slots);
+            Api api{*ks->memory()};ScopedMemory<Api> mem(api);
+            mem.write(allocated,initial.data(),initial.size());
+        }
+        binding=std::make_unique<Bridge>(std::move(profile),allocated,allocated?arena_slots:0);
+        arena_base=allocated;registration_enabled=registration;
         owner=current;thread_state=ts;owner_memory=ks->memory();return true;
-    }catch(...){return false;}
+    }catch(...){
+        if(allocated)ks->memory()->SystemHeapFree(allocated);
+        return false;
+    }
 }
 void detach() noexcept {
-    binding.reset();owner=nullptr;thread_state=nullptr;owner_memory=nullptr;
+    // Title owner must detach before memory disposal. Do not free another
+    // thread's arena or touch a replaced kernel memory object.
+    if(binding){
+        auto* ks=rex::system::kernel_state();
+        if(in_export||in_callback||!ks||ks->memory()!=owner_memory||rex::system::XThread::Current()!=owner||
+            rex::runtime::ThreadState::Get()!=thread_state)return;
+    }
+    binding.reset();
+    if(arena_base)owner_memory->SystemHeapFree(arena_base);
+    arena_base=0;registration_enabled=false;owner=nullptr;thread_state=nullptr;owner_memory=nullptr;
 }
 CallbackResult dispatch_verified_callback(const CallbackContract& contract,
                                           const CallbackInvocation& invocation) noexcept {
     struct Backend {
         bool owns_current_thread() const {
             auto* ks=rex::system::kernel_state();
-            return !in_export&&binding&&owner&&thread_state&&owner_memory&&ks&&
+            return !in_export&&!in_callback&&binding&&owner&&thread_state&&owner_memory&&ks&&
                    ks->memory()==owner_memory&&rex::system::XThread::Current()==owner&&
                    rex::runtime::ThreadState::Get()==thread_state&&
                    thread_state->context()&&ks->function_dispatcher()&&
@@ -129,6 +169,8 @@ CallbackResult dispatch_verified_callback(const CallbackContract& contract,
             auto* ts=thread_state;
             auto* ctx=ts->context();
             PPCContext saved=*ctx;
+            struct CallbackScope { ~CallbackScope(){in_callback=false;} } scope;
+            in_callback=true;
             try{
                 return rex::system::kernel_state()->function_dispatcher()->ExecuteTrap(ts,address,args,count);
             }catch(...){
@@ -150,6 +192,8 @@ CallbackResult dispatch_observed_xhttp_close(const CallbackContract& contract, W
        ks->memory()!=owner_memory||rex::system::XThread::Current()!=owner||
        rex::runtime::ThreadState::Get()!=thread_state)
         return {CallbackStatus::wrong_thread,0};
+    if(!binding->pre_send_close_registration(notice.handle,contract.guest_function,notify_mask))
+        return {CallbackStatus::invalid_contract,0};
     CallbackInvocation invocation;
     {
         Api api{*owner_memory};
@@ -163,7 +207,7 @@ CallbackResult dispatch_observed_xhttp_close(const CallbackContract& contract, W
 }
 
 }
-// No registration of SetStatusCallback, SetCredentials, QueryAuthSchemes,
+// No registration of SetCredentials, QueryAuthSchemes,
 // XAUTH, licensing, or sign-in exports. Other original stubs remain unchanged.
 #define XHTTP_EXPERIMENTAL_EXPORT(name,ordinal) \
     REX_HOOK_RAW(__imp__NetDll_XHttp##name) { rex_xhttp::sdk::call(ordinal,REX_CTX_NAME,base); } \
@@ -173,11 +217,13 @@ XHTTP_EXPERIMENTAL_EXPORT(Shutdown,0xca)
 XHTTP_EXPERIMENTAL_EXPORT(Open,0xcb)
 XHTTP_EXPERIMENTAL_EXPORT(CloseHandle,0xcc)
 XHTTP_EXPERIMENTAL_EXPORT(Connect,0xcd)
+XHTTP_EXPERIMENTAL_EXPORT(SetStatusCallback,0xce)
 XHTTP_EXPERIMENTAL_EXPORT(OpenRequest,0xcf)
 XHTTP_EXPERIMENTAL_EXPORT(SendRequest,0xd1)
 XHTTP_EXPERIMENTAL_EXPORT(ReceiveResponse,0xd2)
 XHTTP_EXPERIMENTAL_EXPORT(QueryHeaders,0xd3)
 XHTTP_EXPERIMENTAL_EXPORT(ReadData,0xd4)
+XHTTP_EXPERIMENTAL_EXPORT(QueryOption,0xd6)
 XHTTP_EXPERIMENTAL_EXPORT(DoWork,0xd8)
 XHTTP_EXPERIMENTAL_EXPORT(CrackUrl,0xdc)
 #undef XHTTP_EXPERIMENTAL_EXPORT

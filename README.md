@@ -1,5 +1,14 @@
-# ReXGlue XHTTP experimental bridge v0.2
+# ReXGlue XHTTP experimental bridge v0.8
 31/12/2026 — Generic C++17 interoperability code; no proprietary assets or code.
+
+## Current version (v0.8)
+
+See [independent handle lifecycle and registration](integration/HANDLES-V08.md)
+and [measured callback ABI evidence](integration/XHTTP-NOTIFICATIONS-V07.md).
+The optional direct SDK path now has 14 experimental bindings of 24 exports.
+The new status-registration profile is disabled by default. No actual FIFA
+callback is automatically invoked, and no complete port NRO is available.
+The older baseline notes below describe v0.2 for historical reference.
 
 ## What was actually built
 

@@ -8,7 +8,7 @@
 
 namespace rex_xhttp {
 using Word = std::uint32_t;
-enum class Error { none, unsupported, invalid_argument, invalid_handle, invalid_memory, not_ready, transport_failure, wrong_thread, internal, insufficient_buffer };
+enum class Error { none, unsupported, invalid_argument, invalid_handle, xhttp_incorrect_handle, invalid_memory, not_ready, transport_failure, wrong_thread, internal, insufficient_buffer };
 struct Result { Word value = 0; Error error = Error::none; int transport_error = 0; };
 // The embedding runtime must pin mappings for the whole call; it must never
 // translate an unchecked guest pointer by casting it into a host pointer.
@@ -40,6 +40,9 @@ struct Profile {
     // Explicit opt-in for the public Xenia Edge URL-components candidate.
     // Does not authorize new connections or claim TU2 ABI verification.
     bool url_components = false;
+    // Explicit experimental XHTTP registration/query compatibility; does not
+    // authorize invoking a guest callback or assert a TU2 contract.
+    bool status_callback_registration = false;
 };
 struct Completion {
     Word request;
@@ -53,12 +56,18 @@ struct Completion {
 // an authenticated, verified scheduler/callback contract.
 class Bridge {
 public:
-    explicit Bridge(Profile profile);
+    // Optional guest arena: host-owned, pinned and preinitialized with the
+    // source-model BE self pointer at +4 for each 32-byte slot. Zero base
+    // retains opaque lab IDs. Slots are issued once per attached lifetime.
+    explicit Bridge(Profile profile, Word guest_arena_base = 0, Word guest_arena_slots = 0);
     ~Bridge();
     Bridge(const Bridge&) = delete;
     Bridge& operator=(const Bridge&) = delete;
     Result dispatch(Word ordinal, Registers& registers, GuestMemory& memory) noexcept;
     std::vector<Completion> take_completions();
+    // Host-only: a pre-send closing dispatch can only refer to a live,
+    // arena-backed handle with the exact registered callback and mask.
+    bool pre_send_close_registration(Word handle, Word callback, Word mask) const noexcept;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

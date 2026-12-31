@@ -6,6 +6,10 @@ on:
       - integration/test-port-link.py
       - integration/sdk_callback_gate.hpp
       - integration/test_sdk_callback_gate.cpp
+      - integration/guest_handle_arena.hpp
+      - src/**
+      - include/**
+      - tests/**
       - integration/xhttp_notification.hpp
       - integration/test_xhttp_notification.cpp
       - .github/workflows/port-link-check.yml
@@ -38,3 +42,9 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude -Iintegration integration/test_xhttp_notification.cpp -o /tmp/test-xhttp-notification
           /tmp/test-xhttp-notification
+      - name: Test HTTPS runtime and bridge lifecycle on host
+        run: bash build-host.sh
+      - name: Test SDK memory adapter on host
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude -Iintegration integration/test_sdk_memory.cpp -o /tmp/test-sdk-memory
+          /tmp/test-sdk-memory

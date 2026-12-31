@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - integration/**
+      - src/**
+      - include/**
       - .github/workflows/sdk-binding.yml
 permissions:
   contents: read

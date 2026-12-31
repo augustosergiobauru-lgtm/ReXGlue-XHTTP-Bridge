@@ -29,14 +29,14 @@ assert s.count(anchor)==1
 s=s.replace(anchor,anchor+"\n"+add)
 orig=net.read_text()
 out=orig
-names=("Startup","Shutdown","Open","CloseHandle","Connect","OpenRequest","SendRequest","ReceiveResponse","QueryHeaders","ReadData","DoWork","CrackUrl")
+names=("Startup","Shutdown","Open","CloseHandle","Connect","SetStatusCallback","OpenRequest","SendRequest","ReceiveResponse","QueryHeaders","ReadData","QueryOption","DoWork","CrackUrl")
 for n in names:
     line=f"REX_EXPORT_STUB(__imp__NetDll_XHttp{n});"
     assert out.count(line)==1
     out=out.replace(line,f"#if !defined(REX_XHTTP_EXPERIMENTAL_BINDING)\n{line}\n#endif")
 # Check restricted exports remain byte-identical.
-for n in ("SetStatusCallback","QueryAuthSchemes","SetCredentials"):
+for n in ("QueryAuthSchemes","SetCredentials"):
     line=f"REX_EXPORT_STUB(__imp__NetDll_XHttp{n});"
     assert orig.count(line)==out.count(line)==1
 h.write_text(s);net.write_text(out)
-print("Prepared exact pinned SDK copy: 12 guarded XHTTP stubs, 1 virtual-heap lease. Original source untouched.")
+print("Prepared exact pinned SDK copy: 14 guarded XHTTP stubs, 1 virtual-heap lease. Original source untouched.")

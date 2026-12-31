@@ -11,13 +11,14 @@ namespace rex_xhttp::sdk {
 template<class Api> class ScopedMemory final : public GuestMemory {
 public:
     using Heap = typename Api::Heap;
-    explicit ScopedMemory(Api& api) noexcept : api_(api) {}
+    explicit ScopedMemory(Api& api, bool (*registered)(Word) noexcept = nullptr) noexcept : api_(api), registered_(registered) {}
     ScopedMemory(const ScopedMemory&) = delete;
     ScopedMemory& operator=(const ScopedMemory&) = delete;
     bool readable(Word a, std::size_t n) const noexcept override { return check(a,n,false); }
     bool writable(Word a, std::size_t n) const noexcept override { return check(a,n,true); }
-    // Guest callback executable validation/scheduling deliberately not provided.
-    bool executable(Word) const noexcept override { return false; }
+    // Registration checks a supplied SDK function-table predicate, never
+    // guesses executability from guest memory. No execution occurs here.
+    bool executable(Word a) const noexcept override { return registered_&&a&&!(a&3u)&&registered_(a); }
     void read(Word a, void* out, std::size_t n) const override {
         if (!n) return;
         if (!out || !readable(a,n)) throw std::invalid_argument("guest read denied");
@@ -48,6 +49,7 @@ private:
         }catch(...){return false;}
     }
     Api& api_;
+    bool (*registered_)(Word) noexcept = nullptr;
     mutable Heap* leased_=nullptr;
     mutable std::unique_lock<std::recursive_mutex> lease_;
 };

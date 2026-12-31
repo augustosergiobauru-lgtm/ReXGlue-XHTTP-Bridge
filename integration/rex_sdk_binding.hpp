@@ -6,7 +6,8 @@ namespace rex_xhttp::sdk {
 // Explicit host-only opt-in. Not called automatically or by an XAM import.
 // Caller must ensure title lifetime, bound current guest thread, and a permitted
 // exact HTTPS origin; do not attach to an unsupported/unlicensed title.
-// Callback dispatch is disabled even if requested by a profile.
+// Optional status_callback_registration enables registration and QueryOption(1),
+// not automatic callback dispatch. Explicit title-owner detach is mandatory.
 bool attach(Profile profile) noexcept;
 void detach() noexcept;
 // Host-only bridge to ReXGlue's real trap dispatcher. Not called by XHTTP

@@ -44,6 +44,10 @@ int main(int argc,char**argv){
     auto wrong=base;wrong.replace(wrong.find("localhost"),9,"127.0.0.1");auto cw=r.connect(s,wrong);auto hw=r.open_request(cw,"GET","/ok");r.send(hw);wait(r,hw);assert(r.status(hw).state==State::failed&&r.status(hw).http_status==0);passed("wrong server name rejected");
     auto untrusted_opts=opts;untrusted_opts.ca_file=argv[3];auto su=r.open_session(untrusted_opts);auto cu=r.connect(su,base);auto hu=r.open_request(cu,"GET","/ok");r.send(hu);wait(r,hu);assert(r.status(hu).state==State::failed&&r.status(hu).http_status==0);passed("untrusted certificate rejected");
     std::atomic<bool> blocked=false;std::thread other([&]{try{r.status(h);}catch(const std::logic_error&){blocked=true;}});other.join();assert(blocked);passed("thread ownership");
-    r.close(s);rejects([&]{r.status(h);});rejects([&]{r.open_request(c,"GET","/ok");});rejects([&]{r.close(s);});passed("cascade closure and stale handles");
+    r.close(s);assert(r.status(h).http_status==200);
+    rejects([&]{r.connect(s,base);});rejects([&]{r.close(s);});
+    r.close(c);assert(r.status(h).http_status==200);
+    rejects([&]{r.open_request(c,"GET","/ok");});r.close(h);
+    rejects([&]{r.status(h);});passed("independent closure and stale handles");
     r.close(s2);r.close(su);std::cout<<"ALL TESTS PASSED\n";
 }

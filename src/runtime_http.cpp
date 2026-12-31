@@ -75,7 +75,7 @@ std::string Runtime::build_https_url(const UrlParts& p) {
 }
 struct Runtime::Impl {
     struct Session{Options opts;};
-    struct Connection{Handle parent;UrlParts origin;};
+    struct Connection{UrlParts origin;Options opts;};
     struct Request {
         Handle parent=0;
         Options opts;
@@ -140,14 +140,14 @@ Handle Runtime::open_session(Options options) {
 Handle Runtime::connect(Handle session,const std::string& https_origin) {
     auto& i=*impl_;i.thread();require(i.sessions.count(session)!=0,"invalid session");
     auto parts=parse_https_url(https_origin);require(parts.path=="/"&&parts.query.empty(),"connection requires HTTPS origin");
-    auto h=i.alloc();i.connections.emplace(h,Impl::Connection{session,std::move(parts)});return h;
+    auto h=i.alloc();i.connections.emplace(h,Impl::Connection{std::move(parts),i.sessions.at(session).opts});return h;
 }
 Handle Runtime::open_request(Handle connection,const std::string& method,const std::string& path) {
     auto& i=*impl_;i.thread();auto it=i.connections.find(connection);require(it!=i.connections.end(),"invalid connection");
     require(method=="GET"||method=="POST"||method=="HEAD"||method=="PUT"||method=="PATCH"||method=="DELETE","method unsupported");
     require(!path.empty()&&path.front()=='/'&&path.rfind("//",0)!=0&&path.find_first_of("#\\")==std::string::npos&&!bad_text(path)&&path.size()<8192,"invalid request target");
     auto p=it->second.origin;auto q=path.find('?');p.path=path.substr(0,q);if(q!=std::string::npos)p.query=path.substr(q+1);
-    auto r=std::make_unique<Impl::Request>();r->parent=connection;r->opts=i.sessions.at(it->second.parent).opts;r->url=build_https_url(p);r->method=method;
+    auto r=std::make_unique<Impl::Request>();r->parent=connection;r->opts=it->second.opts;r->url=build_https_url(p);r->method=method;
     auto h=i.alloc();i.requests.emplace(h,std::move(r));return h;
 }
 void Runtime::add_header(Handle h,const std::string& name,const std::string& value) {
@@ -221,16 +221,10 @@ void Runtime::cancel(Handle h){
 void Runtime::close(Handle h){
     auto& i=*impl_;i.thread();
     if(i.requests.count(h)){cancel(h);i.requests.erase(h);return;}
-    if(i.connections.count(h)){
-        std::vector<Handle> children;for(auto& e:i.requests)if(e.second->parent==h)children.push_back(e.first);
-        for(auto child:children)close(child);
-        i.connections.erase(h);return;
-    }
-    if(i.sessions.count(h)){
-        std::vector<Handle> children;for(auto& e:i.connections)if(e.second.parent==h)children.push_back(e.first);
-        for(auto child:children)close(child);
-        i.sessions.erase(h);return;
-    }
+    // A child owns a snapshot of its transport configuration. Closing a
+    // parent invalidates only that handle, never the child's allocation.
+    if(i.connections.erase(h))return;
+    if(i.sessions.erase(h))return;
     throw std::invalid_argument("invalid handle");
 }
 }
