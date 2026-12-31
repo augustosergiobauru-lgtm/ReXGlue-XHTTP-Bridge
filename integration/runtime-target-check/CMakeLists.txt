@@ -48,5 +48,12 @@ foreach(name Startup Shutdown Open CloseHandle Connect SetStatusCallback
     CrackUrlW CrackUrl CreateUrl CreateUrlW ResetPerfCounters GetPerfCounters)
   target_link_options(sdk_link_only PRIVATE "LINKER:-u,__imp__NetDll_XHttp${name}")
 endforeach()
+# The pinned SDK defines these wrappers in rexcore's library_text_switch.cpp,
+# included in rexruntime. libstdc++ and newlib reference them only after the
+# runtime archive is searched. Pull the real SDK implementation in explicitly;
+# keep the startup --wrap options and strict undefined-symbol checking intact.
+foreach(wrapper __wrap_wcsftime __wrap___ssvfiscanf_r __wrap__svfiprintf_r)
+  target_link_options(sdk_link_only PRIVATE "LINKER:-u,${wrapper}")
+endforeach()
 target_link_options(sdk_link_only PRIVATE "LINKER:--no-undefined")
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/sdk-link-only.txt" CONTENT "$<TARGET_FILE:sdk_link_only>\n")
