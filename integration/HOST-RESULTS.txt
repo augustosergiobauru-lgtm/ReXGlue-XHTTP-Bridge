@@ -1,0 +1,4 @@
+PASS one-heap lease excludes concurrent mapping lock
+PASS bounds / non-virtual / read-only / cross-heap / callback rejection
+PASS write notification after copy / lease release
+PASS generic fail-closed error mapping
