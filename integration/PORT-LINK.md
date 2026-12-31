@@ -55,3 +55,5 @@ actual SDK networking translation unit with all 24 export names, 11 bridge
 implementations and 13 original stubs. Full port link, activation and TU2
 callback execution have not been demonstrated. The v0.4 CMake integration
 requires independent build validation.
+
+CI result: [run 52928802255](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/52928802255) completed successfully. The configure-only test used the pinned SDK files in a sparse disposable checkout and verified OFF, ON, and duplicate rejection. It does not compile or link the complete port.
