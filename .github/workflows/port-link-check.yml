@@ -1,0 +1,28 @@
+name: Verify direct port CMake integration
+on:
+  push:
+    paths:
+      - integration/port-link.cmake
+      - integration/test-port-link.py
+      - .github/workflows/port-link-check.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: sdk-reference
+          persist-credentials: false
+          sparse-checkout: |
+            sdk/include/rex/system
+            sdk/src/kernel/xam
+      - run: python3 integration/prepare-sdk.py --sdk-copy sdk-reference/sdk
+      - run: python3 integration/test-port-link.py sdk-reference/sdk
