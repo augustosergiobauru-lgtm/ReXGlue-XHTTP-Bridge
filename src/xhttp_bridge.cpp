@@ -211,7 +211,9 @@ struct Bridge::Impl {
         events.erase(std::remove_if(events.begin(),events.end(),[&](const Completion& e){
             return e.request==id||e.session==id;
         }),events.end());
-        harvest();
+        // Transport cancellation events are drained on DoWork; closed handles
+        // cannot match them. Never let an unrelated queue failure invalidate
+        // the reported result of this already-committed close.
     }
     void harvest() {
         for(const auto& e:http.take_events()) {
@@ -368,12 +370,29 @@ Result Bridge::dispatch(Word ordinal,Registers& r,GuestMemory& m) noexcept {
     r[3]=result.value;
     return result;
 }
-bool Bridge::pre_send_close_registration(Word handle,Word callback,Word mask) const noexcept {
-    if(impl_->owner!=std::this_thread::get_id()||!impl_->profile.status_callback_registration||
-        !impl_->arena_base||!callback||!(mask&0x800u))return false;
+bool Bridge::get_pre_send_close_registration(Word handle,CloseRegistration& out) const noexcept {
+    out={};
+    if(impl_->owner!=std::this_thread::get_id()||!impl_->started||
+        !impl_->profile.status_callback_registration||!impl_->arena_base)return false;
     auto it=impl_->items.find(handle);
-    return it!=impl_->items.end()&&!it->second.submitted&&it->second.context==0&&
-        it->second.callback==callback&&it->second.notify_mask==mask;
+    if(it==impl_->items.end()||it->second.submitted||it->second.context||
+       !it->second.callback||!(it->second.notify_mask&0x800u))return false;
+    out={handle,it->second.callback,it->second.notify_mask};
+    return true;
+}
+bool Bridge::pre_send_close_registration(Word handle,Word callback,Word mask) const noexcept {
+    CloseRegistration actual;
+    return get_pre_send_close_registration(handle,actual)&&actual.callback==callback&&actual.mask==mask;
+}
+Result Bridge::commit_registered_close(Word caller,const CloseRegistration& registration) noexcept {
+    try{
+        require(impl_->owner==std::this_thread::get_id(),Error::wrong_thread);
+        require(caller==impl_->profile.caller,Error::unsupported);
+        require(pre_send_close_registration(registration.handle,registration.callback,registration.mask),Error::invalid_handle);
+        impl_->close(registration.handle);
+        return {1,Error::none,0};
+    }catch(const Failure& e){return {0,e.error,e.transport};}
+    catch(...){return {0,Error::internal,0};}
 }
 std::vector<Completion> Bridge::take_completions(){
     if(impl_->owner!=std::this_thread::get_id())throw std::logic_error("wrong owner thread");

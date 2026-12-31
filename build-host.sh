@@ -15,3 +15,5 @@ for test in test_runtime test_bridge; do
  "$cxx" "${flags[@]}" "tests/$test.cpp" build/librex_xhttp_bridge.a "${curl_libs[@]}" -o "build/$test"
  python3 tests/run.py "build/$test"
 done
+"$cxx" "${flags[@]}" -Iintegration integration/test_close_dispatch.cpp build/librex_xhttp_bridge.a "${curl_libs[@]}" -o build/test_close_dispatch
+build/test_close_dispatch

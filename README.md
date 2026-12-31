@@ -1,7 +1,9 @@
-# ReXGlue XHTTP experimental bridge v0.8
+# ReXGlue XHTTP experimental bridge v0.9
 31/12/2026 — Generic C++17 interoperability code; no proprietary assets or code.
 
-## Current version (v0.8)
+## Current version (v0.9)
+
+See [TU2 evidence and one-shot callback closing transaction](integration/TU2-CALLBACK-V09.md). The new host-only transaction invalidates a registered handle before dispatch and is not activated on the game. The following v0.8 notes describe the existing binding scope.
 
 See [independent handle lifecycle and registration](integration/HANDLES-V08.md)
 and [measured callback ABI evidence](integration/XHTTP-NOTIFICATIONS-V07.md).

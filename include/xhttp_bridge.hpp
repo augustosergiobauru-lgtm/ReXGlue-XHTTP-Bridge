@@ -44,6 +44,7 @@ struct Profile {
     // authorize invoking a guest callback or assert a TU2 contract.
     bool status_callback_registration = false;
 };
+struct CloseRegistration { Word handle=0, callback=0, mask=0; };
 struct Completion {
     Word request;
     Word session;
@@ -68,6 +69,10 @@ public:
     // Host-only: a pre-send closing dispatch can only refer to a live,
     // arena-backed handle with the exact registered callback and mask.
     bool pre_send_close_registration(Word handle, Word callback, Word mask) const noexcept;
+    // Host-only snapshot and one-shot commit. The commit invalidates the
+    // logical handle before callback execution; guest arena stays pinned.
+    bool get_pre_send_close_registration(Word handle, CloseRegistration& out) const noexcept;
+    Result commit_registered_close(Word caller, const CloseRegistration&) noexcept;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

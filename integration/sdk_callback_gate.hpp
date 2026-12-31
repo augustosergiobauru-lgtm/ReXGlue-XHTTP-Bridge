@@ -20,7 +20,7 @@ struct CallbackInvocation {
 };
 enum class CallbackStatus {
     disabled, invalid_contract, wrong_thread, reentrant, invalid_function,
-    invalid_stack, dispatched, execution_failed
+    invalid_stack, commit_failed, dispatched, execution_failed
 };
 struct CallbackResult {
     CallbackStatus status = CallbackStatus::disabled;
@@ -31,9 +31,9 @@ struct CallbackResult {
 class CallbackGate {
     bool active_ = false;
 public:
-    template<class Backend>
-    CallbackResult dispatch(const CallbackContract& c, const CallbackInvocation& v,
-                            Backend& backend) noexcept {
+    template<class Backend,class Commit>
+    CallbackResult dispatch_after_commit(const CallbackContract& c,const CallbackInvocation& v,
+                                         Backend& backend,Commit commit) noexcept {
         if(!c.verified)return {CallbackStatus::disabled,0};
         if(!c.guest_function||(c.guest_function&3u)||
            v.guest_function!=c.guest_function||
@@ -49,8 +49,16 @@ public:
             for(std::size_t i=0;i<v.argument_count;++i)words[i]=v.arguments[i];
             struct Reset { bool& active; ~Reset(){active=false;} } reset{active_};
             active_=true;
+            // Commit only after thread, address, arity and stack checks.
+            // The guest handle is invalidated before entering its callback.
+            if(!commit())return {CallbackStatus::commit_failed,0};
             return {CallbackStatus::dispatched,backend.execute_trap(c.guest_function,words.data(),v.argument_count)};
         }catch(...){return {CallbackStatus::execution_failed,0};}
+    }
+    template<class Backend>
+    CallbackResult dispatch(const CallbackContract& c,const CallbackInvocation& v,
+                            Backend& backend) noexcept {
+        return dispatch_after_commit(c,v,backend,[](){return true;});
     }
 };
 }

@@ -7,6 +7,9 @@ on:
       - integration/sdk_callback_gate.hpp
       - integration/test_sdk_callback_gate.cpp
       - integration/guest_handle_arena.hpp
+      - integration/close_dispatch.hpp
+      - integration/test_close_dispatch.cpp
+      - build-host.sh
       - src/**
       - include/**
       - tests/**

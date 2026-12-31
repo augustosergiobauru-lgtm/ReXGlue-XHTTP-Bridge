@@ -139,9 +139,14 @@ void detach() noexcept {
     if(arena_base)owner_memory->SystemHeapFree(arena_base);
     arena_base=0;registration_enabled=false;owner=nullptr;thread_state=nullptr;owner_memory=nullptr;
 }
-CallbackResult dispatch_verified_callback(const CallbackContract& contract,
-                                          const CallbackInvocation& invocation) noexcept {
-    struct Backend {
+namespace {
+struct SdkCallbackBackend {
+        bool prepare(const CallbackContract& contract,Word mask,const XhttpNotification& notice,
+                     CallbackInvocation& invocation) const {
+            Api api{*owner_memory};
+            ScopedMemory<Api> memory(api);
+            return pack_observed_close(contract,mask,notice,memory,invocation);
+        }
         bool owns_current_thread() const {
             auto* ks=rex::system::kernel_state();
             return !in_export&&!in_callback&&binding&&owner&&thread_state&&owner_memory&&ks&&
@@ -181,29 +186,19 @@ CallbackResult dispatch_verified_callback(const CallbackContract& contract,
                 throw;
             }
         }
-    } backend;
+};
+}
+CallbackResult dispatch_verified_callback(const CallbackContract& contract,
+                                          const CallbackInvocation& invocation) noexcept {
+    SdkCallbackBackend backend;
     return callback_gate.dispatch(contract,invocation,backend);
 }
-CallbackResult dispatch_observed_xhttp_close(const CallbackContract& contract, Word notify_mask,
-                                            const XhttpNotification& notice) noexcept {
-    if(!contract.verified)return {CallbackStatus::disabled,0};
-    auto* ks=rex::system::kernel_state();
-    if(in_export||!binding||!owner||!thread_state||!owner_memory||!ks||
-       ks->memory()!=owner_memory||rex::system::XThread::Current()!=owner||
-       rex::runtime::ThreadState::Get()!=thread_state)
-        return {CallbackStatus::wrong_thread,0};
-    if(!binding->pre_send_close_registration(notice.handle,contract.guest_function,notify_mask))
-        return {CallbackStatus::invalid_contract,0};
-    CallbackInvocation invocation;
-    {
-        Api api{*owner_memory};
-        ScopedMemory<Api> memory(api);
-        if(!pack_observed_close(contract,notify_mask,notice,memory,invocation))
-            return {CallbackStatus::invalid_contract,0};
-    }
-    // No heap lease during guest execution. The owner must pin the actual
-    // handle block, registration and callback lifetime through return.
-    return dispatch_verified_callback(contract,invocation);
+CloseDispatchResult close_verified_xhttp_pre_send(Word caller,Word handle,
+                                                  const CallbackContract& contract) noexcept {
+    SdkCallbackBackend backend;
+    if(!binding||!backend.owns_current_thread())
+        return {false,{0,Error::wrong_thread,0},{CallbackStatus::wrong_thread,0}};
+    return close_verified_pre_send(*binding,caller,handle,contract,callback_gate,backend);
 }
 
 }
