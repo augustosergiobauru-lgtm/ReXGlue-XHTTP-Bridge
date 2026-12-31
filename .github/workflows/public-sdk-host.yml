@@ -33,7 +33,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-18 ninja-build g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxfixes-dev libxss-dev libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev
+          sudo apt-get install -y --no-install-recommends clang-18 ninja-build g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxfixes-dev libxss-dev libxtst-dev libx11-xcb-dev libxrender-dev libwayland-dev wayland-protocols libwayland-bin libdecor-0-dev libxkbcommon-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev libibus-1.0-dev libusb-1.0-0-dev libfribidi-dev libthai-dev libjack-dev libsndio-dev
           cmake --version
           clang++-18 --version
       - name: Configure public SDK as a host tool
