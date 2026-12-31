@@ -13,6 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: Spawnn-7/FIFA-16-nx
           ref: 8695245484c6520319bf0694491c223954b60bee
           path: public-port
@@ -36,6 +39,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-18 ninja-build g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxfixes-dev libxss-dev libxtst-dev libx11-xcb-dev libxrender-dev libwayland-dev wayland-protocols libwayland-bin libdecor-0-dev libxkbcommon-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev libibus-1.0-dev libusb-1.0-0-dev libfribidi-dev libthai-dev libjack-dev libsndio-dev
           cmake --version
           clang++-18 --version
+      - name: Restore vendored FFmpeg configuration headers
+        run: python3 integration/prepare-public-ffmpeg.py public-port linux
       - name: Configure public SDK as a host tool
         run: |
           cmake -S public-port/sdk -B sdk-host-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
