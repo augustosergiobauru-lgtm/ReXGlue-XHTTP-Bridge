@@ -1,0 +1,75 @@
+name: Build physical ReXGlue runtime probe
+on:
+  push:
+    branches: [sdk-runtime-hardware]
+    paths:
+      - sdk-runtime-probe/**
+      - .github/workflows/sdk-runtime-probe.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-port
+          persist-credentials: false
+          sparse-checkout: |
+            sdk
+            tools/switch/cmake
+      - name: Install Switch dependencies
+        run: |
+          dkp-pacman -S --needed --noconfirm switch-curl deko3d
+          if ! command -v cmake || ! command -v ninja || ! command -v pkg-config; then
+            apt-get update
+            apt-get install -y cmake ninja-build pkg-config
+          fi
+      - name: Prepare exact public SDK copy
+        run: |
+          test "$(git -C public-port rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
+          test ! -d public-port/app/generated
+          python3 integration/prepare-sdk.py --sdk-copy public-port/sdk
+          python3 integration/prepare-public-ffmpeg.py public-port switch
+      - name: Configure physical SDK diagnostic
+        run: |
+          cmake -S sdk-runtime-probe -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/public-port/tools/switch/cmake/switch-devkitA64.cmake" \
+            -DPUBLIC_SDK_ROOT="$PWD/public-port/sdk" -DREX_XHTTP_PORT_LINK=ON \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_SWITCH_NVK=OFF -DREXGLUE_BUILD_TESTS=OFF \
+            -DREXGLUE_OUTPUT_IN_BUILD=ON
+      - name: Compile fixture before full SDK build
+        run: |
+          obj=$(ninja -C build -t targets all | sed -n 's/^\(CMakeFiles\/rex_runtime_probe.dir\/main.cpp\.o[bj]*\):.*/\1/p')
+          test -n "$obj"
+          ninja -C build "$obj"
+      - name: Build real SDK runtime and link fixture
+        run: cmake --build build --target rex_runtime_probe --parallel 2
+      - name: Verify native exports and package NRO
+        run: |
+          elf="$(cat build/runtime-probe-elf.txt)"
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h "$elf"
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" --defined-only "$elf" > /tmp/probe-symbols.txt
+          for sym in Startup Open Connect OpenRequest SendRequest ReceiveResponse QueryHeaders ReadData WriteData DoWork CloseHandle Shutdown; do
+            test "$(grep -cE " T __imp__NetDll_XHttp${sym}$" /tmp/probe-symbols.txt)" = 1
+          done
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" -C --defined-only "$elf" | grep -E 'rex::Runtime::Setup\(|rex::system::XHostThread::Execute\('
+          mkdir -p package/switch/rex-runtime-probe
+          "$DEVKITPRO/tools/bin/nacptool" --create "ReXGlue Runtime Probe" "Network Lab" "0.1.0" build/probe.nacp
+          "$DEVKITPRO/tools/bin/elf2nro" "$elf" package/switch/rex-runtime-probe/rex-runtime-probe.nro --nacp=build/probe.nacp --icon="$DEVKITPRO/libnx/default_icon.jpg"
+          cp sdk-runtime-probe/https_server.py sdk-runtime-probe/README.md package/
+          cp public-port/sdk/LICENSE package/SDK-LICENSE.txt
+          sha256sum package/switch/rex-runtime-probe/rex-runtime-probe.nro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReXGlue-Runtime-Probe-SD
+          path: package/
+          if-no-files-found: error
