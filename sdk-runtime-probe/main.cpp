@@ -31,7 +31,7 @@ DECL(OpenRequest) DECL(SendRequest) DECL(ReceiveResponse) DECL(QueryHeaders)
 DECL(ReadData) DECL(WriteData) DECL(DoWork) DECL(SetStatusCallback) DECL(QueryOption) DECL(SetOption)
 #undef DECL
 #define X(n) __imp__NetDll_XHttp##n
-extern "C" const char* RexAppBuildStamp(){return "ReXGlue Runtime Callback Probe v0.3.0";}
+extern "C" const char* RexAppBuildStamp(){return "ReXGlue Runtime Callback Probe v0.4.0";}
 static FILE* log_file=nullptr;
 static unsigned passed=0,failed=0;
 static std::atomic_bool console_messages{true};
@@ -217,15 +217,15 @@ static int worker(rex::Runtime& runtime,const std::string& ip,const std::string&
 }
 static constexpr const char* exit_path="sdmc:/switch/rex-runtime-probe/exit-trace.txt";
 static void exit_stage(const char* stage){if(auto* f=std::fopen(exit_path,"a")){std::fprintf(f,"%s\n",stage);std::fclose(f);}}
-static void crt_stage(){exit_stage("atexit entered");}
+static void crt_stage(){exit_stage("atexit entered (unexpected normal-exit path)");}
 extern "C" void userAppExit(){exit_stage("libnx userAppExit entered (before default services close)");}
-int main(){
+static int run_probe(){
  consoleInit(nullptr);PadState pad;padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);
  const std::string dir="sdmc:/switch/rex-runtime-probe";
  if(auto* f=std::fopen(exit_path,"w"))std::fclose(f);
  std::atexit(crt_stage);exit_stage("main entered");
  log_file=std::fopen((dir+"/result.txt").c_str(),"w");
- message("ReXGlue runtime callback probe v0.3 - no title code");
+ message("ReXGlue runtime callback probe v0.4 - no title code");
  {char b[100];u64 avail=0,used=0;auto ar=svcGetInfo(&avail,InfoType_TotalMemorySize,CUR_PROCESS_HANDLE,0);auto ur=svcGetInfo(&used,InfoType_UsedMemorySize,CUR_PROCESS_HANDLE,0);std::snprintf(b,sizeof b,"Applet type=%d total=%llu used=%llu rc=%x/%x",int(appletGetAppletType()),(unsigned long long)avail,(unsigned long long)used,unsigned(ar),unsigned(ur));message(b);}
  char ip[64]={};FILE*f=std::fopen((dir+"/host.txt").c_str(),"r");
  if(f){if(!std::fgets(ip,sizeof ip,f))ip[0]=0;std::fclose(f);}ip[std::strcspn(ip,"\r\n \t")]=0;
@@ -264,5 +264,21 @@ int main(){
  exit_stage("final console present begin");consoleUpdate(nullptr);exit_stage("final console present returned");
  exit_stage("waiting for + (no redraw)");
  while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus){exit_stage("plus pressed");break;}svcSleepThread(16666667);}
- exit_stage("applet loop returned");consoleExit(nullptr);exit_stage("consoleExit returned; returning main");return failed||passed!=32;
+ exit_stage("applet loop returned");consoleExit(nullptr);exit_stage("consoleExit returned; returning from probe");return failed||passed!=32;
+}
+
+// The pinned ReXGlue SDK windowed_app_main_switch.cpp uses libnx's applet
+// exit path after explicit cleanup. Returning from main invokes its fatal
+// atexit hook and is not a normal SDK exit. Preserve all crash hooks.
+extern "C" {
+ extern u32 __nx_applet_exit_mode;
+ NX_NORETURN void __libnx_exit(int rc);
+}
+int main(){
+ const int result=run_probe(); // all local objects destroyed before exiting
+ exit_stage("probe scope destroyed");
+ std::fflush(nullptr);
+ __nx_applet_exit_mode=1;
+ exit_stage("requesting orderly libnx applet exit");
+ __libnx_exit(result);
 }

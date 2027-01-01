@@ -68,9 +68,10 @@ jobs:
           "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" -C --defined-only "$elf" > /tmp/probe-demangled.txt
           grep -F 'FunctionDispatcher::ExecuteTrap(' /tmp/probe-demangled.txt
           grep -F 'synthetic_callback(' /tmp/probe-demangled.txt
+          grep -F ' __libnx_exit' /tmp/probe-demangled.txt
           grep -F 'close_verified_xhttp_pre_send(' /tmp/probe-demangled.txt
           mkdir -p package/switch/rex-runtime-probe
-          "$DEVKITPRO/tools/bin/nacptool" --create "ReXGlue Runtime Probe" "Network Lab" "0.3.0" build/probe.nacp
+          "$DEVKITPRO/tools/bin/nacptool" --create "ReXGlue Runtime Probe" "Network Lab" "0.4.0" build/probe.nacp
           "$DEVKITPRO/tools/bin/elf2nro" "$elf" package/switch/rex-runtime-probe/rex-runtime-probe.nro --nacp=build/probe.nacp --icon="$DEVKITPRO/libnx/default_icon.jpg"
           cp sdk-runtime-probe/https_server.py sdk-runtime-probe/README.md package/
           cp public-port/sdk/LICENSE package/SDK-LICENSE.txt
@@ -78,6 +79,6 @@ jobs:
           sha256sum package/switch/rex-runtime-probe/rex-runtime-probe.nro
       - uses: actions/upload-artifact@v4
         with:
-          name: ReXGlue-Runtime-Callback-Probe-v0.3-SD
+          name: ReXGlue-Runtime-Callback-Probe-v0.4-SD
           path: package/
           if-no-files-found: error
