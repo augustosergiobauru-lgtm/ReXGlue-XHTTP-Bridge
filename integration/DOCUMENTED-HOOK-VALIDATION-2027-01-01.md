@@ -9,3 +9,9 @@ Independent check: two self-authored C++ translation units compile against pinne
 Read-only preflight expanded from 11 to 19 public file identities. GitHub API confirmed 19/19 matched the published guide commit; all four generated directories and both generated CMake files returned HTTP 404. Seven local synthetic regression cases passed. Presence check never opens generated code, and does not grant title authorization or activate anything.
 
 Next gate for the maintainer: complete independently authorized application build and a verified client-specific extension contract. Do not request game code, keys or credentials. The game is not run or recreated by this fixture; no FUT operation is claimed.
+
+## Verified CI outcomes
+- Exact fixture source commit: 65345e865c62ff009c786f0762e2bcff0ecc7bb7.
+- [Real SDK typed hook host execution](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/53216260601): SUCCESS. Seven readiness cases passed; the SDK hook symbol was linked in an ELF; real HTTPS 200/401/403/302 returned through the SDK macro; wrong tag and stale handle were rejected, non-return register preserved, disabled binding rejected and untrusted CA failed closed. All existing independent host bridge tests passed as well. This executes the real SDK headers' scalar marshaling, not the complete SDK runtime or title.
+- [ARM64 partial integration](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/53216260541): SUCCESS.
+- [Actual full public ARM64 SDK archive and final build-only ELF link](https://github.com/augustosergiobauru-lgtm/ReXGlue-XHTTP-Bridge/actions/runs/53215612711): SUCCESS on the parent runtime-validation revision. 24 unique XHTTP exports, 16 bridge implementations and eight original stubs. No NRO packaged, no game material. This is a link result, not fresh physical execution.
