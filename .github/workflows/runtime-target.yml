@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - src/runtime_http.cpp
+      - tests/test_runtime.cpp
       - integration/runtime-target-check/**
       - integration/port-link.cmake
       - integration/prepare-sdk.py
@@ -13,7 +15,23 @@ on:
 permissions:
   contents: read
 jobs:
+  tls-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev openssl
+      - name: Run modern and legacy CA-file regression tests
+        run: |
+          for mode in modern legacy; do
+            flags=()
+            if [ "$mode" = legacy ]; then flags+=(-DREX_XHTTP_PROBE_FORCE_CA_FILE); fi
+            g++ -std=c++17 -O2 "${flags[@]}" -Iinclude src/runtime_http.cpp tests/test_runtime.cpp -o /tmp/runtime-test $(pkg-config --cflags --libs libcurl) -pthread
+            python3 tests/run.py /tmp/runtime-test
+          done
   runtime:
+    needs: tls-regression
     runs-on: ubuntu-latest
     container: devkitpro/devkita64
     timeout-minutes: 30

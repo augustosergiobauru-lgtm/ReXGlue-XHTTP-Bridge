@@ -24,6 +24,9 @@ int main(int argc,char**argv){
     rejects([&]{Runtime::parse_https_url("https://localhost/#fragment");});passed("reject HTTP, userinfo, fragment");
     auto s=r.open_session(opts);auto c=r.connect(s,base);
     rejects([&]{r.connect(s,base+"/path");});rejects([&]{r.open_request(c,"GET","//other.test");});rejects([&]{r.open_request(c,"GET","/\\other.test");});passed("origin boundaries");
+    auto untrusted_opts=opts;untrusted_opts.ca_file=argv[3];auto su=r.open_session(untrusted_opts);auto cu=r.connect(su,base);
+    auto first_bad=r.open_request(cu,"GET","/ok");r.send(first_bad);wait(r,first_bad);assert(r.status(first_bad).state==State::failed&&r.status(first_bad).http_status==0&&r.status(first_bad).transport_error==60);passed("untrusted certificate rejected before valid request");
+    auto missing_opts=opts;missing_opts.ca_file=std::string(argv[2])+".missing";auto sm=r.open_session(missing_opts);auto cm=r.connect(sm,base);auto hm=r.open_request(cm,"GET","/ok");rejects([&]{r.send(hm);});r.close(hm);r.close(cm);r.close(sm);passed("missing explicit CA fails closed");
     auto h=r.open_request(c,"GET","/ok");assert(r.status(h).state==State::created);rejects([&]{r.read(h,2);});
     r.send(h);rejects([&]{r.send(h);});wait(r,h);assert(r.status(h).state==State::completed&&r.status(h).http_status==200);passed("request lifecycle");
     assert(r.read(h,2)=="ab"&&r.read(h,24)=="cdef"&&r.read(h,1).empty());passed("incremental read and EOF");
@@ -42,7 +45,8 @@ int main(int argc,char**argv){
     auto cancel=r.open_request(c,"GET","/slow");r.send(cancel);r.cancel(cancel);assert(r.status(cancel).state==State::cancelled);rejects([&]{r.read(cancel,4);});passed("cancellation");
     auto small=opts;small.max_response_bytes=16;auto s2=r.open_session(small);auto c2=r.connect(s2,base);auto overflow=r.open_request(c2,"GET","/big");r.send(overflow);wait(r,overflow);assert(r.status(overflow).state==State::failed&&r.status(overflow).received_bytes<=16);rejects([&]{r.read(overflow,20);});passed("bounded response");
     auto wrong=base;wrong.replace(wrong.find("localhost"),9,"127.0.0.1");auto cw=r.connect(s,wrong);auto hw=r.open_request(cw,"GET","/ok");r.send(hw);wait(r,hw);assert(r.status(hw).state==State::failed&&r.status(hw).http_status==0);passed("wrong server name rejected");
-    auto untrusted_opts=opts;untrusted_opts.ca_file=argv[3];auto su=r.open_session(untrusted_opts);auto cu=r.connect(su,base);auto hu=r.open_request(cu,"GET","/ok");r.send(hu);wait(r,hu);assert(r.status(hu).state==State::failed&&r.status(hu).http_status==0);passed("untrusted certificate rejected");
+    auto hu=r.open_request(cu,"GET","/ok");r.send(hu);wait(r,hu);assert(r.status(hu).state==State::failed&&r.status(hu).http_status==0&&r.status(hu).transport_error==60);passed("untrusted certificate rejected after valid request");
+    auto recovered=r.open_request(c,"GET","/ok");r.send(recovered);wait(r,recovered);assert(r.status(recovered).http_status==200);passed("valid CA still works after rejection");
     std::atomic<bool> blocked=false;std::thread other([&]{try{r.status(h);}catch(const std::logic_error&){blocked=true;}});other.join();assert(blocked);passed("thread ownership");
     r.close(s);assert(r.status(h).http_status==200);
     rejects([&]{r.connect(s,base);});rejects([&]{r.close(s);});
