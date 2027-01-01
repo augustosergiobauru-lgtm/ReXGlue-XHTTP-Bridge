@@ -1,0 +1,58 @@
+name: Verify public Winsock-BSD transport helpers
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - integration/socket-lab/**
+      - .github/workflows/socket-transport.yml
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-sdk
+          persist-credentials: false
+          sparse-checkout: |
+            sdk/include/rex/net
+            sdk/include/rex/platform.h
+            sdk/src/core/socket_posix.cpp
+      - name: Install host test dependencies
+        run: sudo apt-get update && sudo apt-get install -y g++ pkg-config libssl-dev openssl
+      - name: Verify exact public input and run loopback TCP/TLS
+        run: |
+          test "$(git -C public-sdk rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
+          bash integration/socket-lab/build.sh public-sdk/sdk
+  arm64:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-sdk
+          persist-credentials: false
+          sparse-checkout: |
+            sdk/include/rex/net
+            sdk/include/rex/platform.h
+            sdk/src/core/socket_posix.cpp
+      - name: Compile actual public SDK POSIX socket implementation for Switch
+        run: |
+          test "$(git -C public-sdk rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-g++" -std=gnu++20 -O2 -march=armv8-a+crc+crypto -mtp=soft -D__SWITCH__ -Ipublic-sdk/sdk/include -isystem "$DEVKITPRO/libnx/include" -c public-sdk/sdk/src/core/socket_posix.cpp -o /tmp/sdk-socket-arm64.o
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h /tmp/sdk-socket-arm64.o | grep 'AArch64'
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" -C --defined-only /tmp/sdk-socket-arm64.o | grep -E 'rex::net::(socket_service_start|socket_set_nonblocking|socket_bytes_waiting|last_error_wsa|socket_close)'
+          echo 'ARM64 socket helper object compiled; no NRO, title code, network connection, or hardware execution.'
