@@ -113,7 +113,7 @@ int main(int argc,char**argv){
 #ifdef __SWITCH__
  (void)argc;(void)argv;consoleInit(nullptr);PadState pad;padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);
  const std::string dir="sdmc:/switch/xhttp-probe";logfile=std::fopen((dir+"/result.txt").c_str(),"w");
- std::printf("NX XHTTP Probe v0.2 - TLS isolation\n");
+ std::printf("NX XHTTP Probe v0.3 - legacy TLS isolation\n");
  auto rc=socketInitializeDefault();int ret=1;
  if(R_SUCCEEDED(rc)){
   FILE*f=std::fopen((dir+"/host.txt").c_str(),"r");char ip[64]={};

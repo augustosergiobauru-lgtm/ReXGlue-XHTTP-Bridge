@@ -249,11 +249,11 @@ void Runtime::send(Handle h){
             std::string pem(static_cast<std::size_t>(size),'\0');
             ca.seekg(0);ca.read(pem.data(),static_cast<std::streamsize>(pem.size()));
             require(bool(ca),"cannot read explicit CA");
-#if LIBCURL_VERSION_NUM >= 0x074d00
+#if LIBCURL_VERSION_NUM >= 0x074d00 && !defined(REX_XHTTP_PROBE_FORCE_CA_FILE)
             curl_blob blob{pem.data(),pem.size(),CURL_BLOB_COPY};
             set(c,CURLOPT_CAINFO_BLOB,&blob);
 #else
-            throw std::runtime_error("explicit CA blob support required");
+            set(c,CURLOPT_CAINFO,r.opts.ca_file.c_str()); // legacy backend with its native CA-file loader
 #endif
             set(c,CURLOPT_CAPATH,static_cast<const char*>(nullptr));
 #if LIBCURL_VERSION_NUM >= 0x075700
