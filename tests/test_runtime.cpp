@@ -6,6 +6,8 @@
 #include <chrono>
 #include <stdexcept>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 using namespace rex_http;
 template<class F> void rejects(F f){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}assert(rejected);}
 void passed(const char* s){std::cout<<"PASS "<<s<<'\n';}
@@ -43,6 +45,45 @@ int main(int argc,char**argv){
     auto small=opts;small.max_response_bytes=16;auto s2=r.open_session(small);auto c2=r.connect(s2,base);auto overflow=r.open_request(c2,"GET","/big");r.send(overflow);wait(r,overflow);assert(r.status(overflow).state==State::failed&&r.status(overflow).received_bytes<=16);rejects([&]{r.read(overflow,20);});passed("bounded response");
     auto wrong=base;wrong.replace(wrong.find("localhost"),9,"127.0.0.1");auto cw=r.connect(s,wrong);auto hw=r.open_request(cw,"GET","/ok");r.send(hw);wait(r,hw);assert(r.status(hw).state==State::failed&&r.status(hw).http_status==0);passed("wrong server name rejected");
     auto untrusted_opts=opts;untrusted_opts.ca_file=argv[3];auto su=r.open_session(untrusted_opts);auto cu=r.connect(su,base);auto hu=r.open_request(cu,"GET","/ok");r.send(hu);wait(r,hu);assert(r.status(hu).state==State::failed&&r.status(hu).http_status==0);passed("untrusted certificate rejected");
+    // Reuse one runtime and one CA pathname to catch accidental trust caching.
+    namespace fs=std::filesystem;
+    const auto scratch=fs::path(argv[2]).parent_path();
+    const auto rotating=scratch/"rotating-fixture.pem";
+    fs::copy_file(argv[2],rotating,fs::copy_options::overwrite_existing);
+    auto rotating_opts=opts;rotating_opts.ca_file=rotating.string();
+    auto rotating_session=r.open_session(rotating_opts);
+    auto rotating_connection=r.connect(rotating_session,base);
+    auto make_rotating=[&]{return r.open_request(rotating_connection,"GET","/ok");};
+    auto valid=make_rotating();r.send(valid);wait(r,valid);
+    assert(r.status(valid).state==State::completed&&r.status(valid).http_status==200);
+    fs::copy_file(argv[3],rotating,fs::copy_options::overwrite_existing);
+    auto invalid=make_rotating();r.send(invalid);wait(r,invalid);
+    assert(r.status(invalid).state==State::failed&&r.status(invalid).http_status==0&&r.status(invalid).transport_error!=0);
+    fs::copy_file(argv[2],rotating,fs::copy_options::overwrite_existing);
+    auto restored=make_rotating();r.send(restored);wait(r,restored);
+    assert(r.status(restored).state==State::completed&&r.status(restored).http_status==200);
+    passed("same-path CA rotation rejects previous trust and restores valid trust");
+
+    auto good_concurrent=r.open_request(c,"GET","/slow");
+    auto bad_concurrent=r.open_request(cu,"GET","/ok");
+    r.send(good_concurrent);r.send(bad_concurrent);wait(r,bad_concurrent);wait(r,good_concurrent);
+    assert(r.status(good_concurrent).state==State::completed&&r.status(good_concurrent).http_status==200);
+    assert(r.status(bad_concurrent).state==State::failed&&r.status(bad_concurrent).http_status==0);
+    passed("simultaneous trusted and untrusted requests remain isolated");
+
+    const auto missing=scratch/"missing-fixture.pem", empty=scratch/"empty-fixture.pem", huge=scratch/"oversized-fixture.pem";
+    {std::ofstream f(empty);}
+    {std::ofstream f(huge,std::ios::binary);f<<std::string(256*1024+1,'x');}
+    for(const auto& path:{missing,empty,huge}){
+        auto bad_opts=opts;bad_opts.ca_file=path.string();
+        auto sb=r.open_session(bad_opts);auto cb=r.connect(sb,base);
+        auto hb=r.open_request(cb,"GET","/ok");
+        rejects([&]{r.send(hb);});
+        assert(r.status(hb).state==State::failed&&r.status(hb).http_status==0);
+        rejects([&]{r.read(hb,4);});
+        r.close(hb);r.close(cb);r.close(sb);
+    }
+    passed("missing, empty and oversized explicit CA fail closed before transfer");
     std::atomic<bool> blocked=false;std::thread other([&]{try{r.status(h);}catch(const std::logic_error&){blocked=true;}});other.join();assert(blocked);passed("thread ownership");
     r.close(s);assert(r.status(h).http_status==200);
     rejects([&]{r.connect(s,base);});rejects([&]{r.close(s);});
@@ -51,3 +92,4 @@ int main(int argc,char**argv){
     rejects([&]{r.status(h);});passed("independent closure and stale handles");
     r.close(s2);r.close(su);std::cout<<"ALL TESTS PASSED\n";
 }
+

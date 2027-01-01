@@ -1,0 +1,37 @@
+name: Verify independent runtime transport and boundary contracts
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - src/**
+      - include/**
+      - tests/**
+      - integration/test_*.cpp
+      - integration/test_verify_port_input.py
+      - integration/*.hpp
+      - build-host.sh
+      - .github/workflows/host-runtime-contracts.yml
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ pkg-config libcurl4-openssl-dev openssl
+      - name: Run independent HTTPS, bridge and close tests
+        run: bash build-host.sh
+      - name: Test synthetic SDK boundary contracts
+        run: |
+          set -euo pipefail
+          for name in test_sdk_memory test_sdk_callback_gate test_xhttp_notification; do
+            g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude -Iintegration "integration/$name.cpp" build/librex_xhttp_bridge.a $(pkg-config --libs libcurl) -o "build/$name"
+            "build/$name"
+          done
+          python3 integration/test_verify_port_input.py -v
