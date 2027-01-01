@@ -16,5 +16,12 @@ target_compile_definitions(rex_runtime_probe PRIVATE REXGLUE_BUILD_CONFIG="$<CON
 foreach(wrapper __wrap_wcsftime __wrap___ssvfiscanf_r __wrap__svfiprintf_r)
   target_link_options(rex_runtime_probe PRIVATE "LINKER:-u,${wrapper}")
 endforeach()
+# Preserve the public export roots even with SDK section garbage collection.
+foreach(name Startup Shutdown Open CloseHandle Connect SetStatusCallback
+    OpenRequest OpenRequestUsingMemory SendRequest ReceiveResponse QueryHeaders
+    ReadData WriteData QueryOption SetOption DoWork SetCredentials QueryAuthSchemes
+    CrackUrlW CrackUrl CreateUrl CreateUrlW ResetPerfCounters GetPerfCounters)
+  target_link_options(rex_runtime_probe PRIVATE "LINKER:-u,__imp__NetDll_XHttp${name}")
+endforeach()
 target_link_options(rex_runtime_probe PRIVATE "LINKER:--no-undefined")
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/runtime-probe-elf.txt" CONTENT "$<TARGET_FILE:rex_runtime_probe>\n")

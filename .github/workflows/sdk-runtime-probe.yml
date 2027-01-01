@@ -58,8 +58,11 @@ jobs:
           elf="$(cat build/runtime-probe-elf.txt)"
           "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h "$elf"
           "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" --defined-only "$elf" > /tmp/probe-symbols.txt
+          grep -E ' [Tt] __imp__NetDll_XHttp' /tmp/probe-symbols.txt || true
           for sym in Startup Open Connect OpenRequest SendRequest ReceiveResponse QueryHeaders ReadData WriteData DoWork CloseHandle Shutdown; do
-            test "$(grep -cE " T __imp__NetDll_XHttp${sym}$" /tmp/probe-symbols.txt)" = 1
+            count="$(awk -v name="__imp__NetDll_XHttp${sym}" '$NF == name && $(NF-1) ~ /^[Tt]$/ { n++ } END { print n+0 }' /tmp/probe-symbols.txt)"
+            echo "$sym: $count"
+            test "$count" = 1
           done
           "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" -C --defined-only "$elf" | grep -E 'rex::Runtime::Setup\(|rex::system::XHostThread::Execute\('
           mkdir -p package/switch/rex-runtime-probe
