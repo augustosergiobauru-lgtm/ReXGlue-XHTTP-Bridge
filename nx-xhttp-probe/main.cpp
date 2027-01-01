@@ -5,6 +5,8 @@
 #include <chrono>
 #include <stdexcept>
 #include <string>
+#include <fstream>
+#include <sstream>
 #include <initializer_list>
 #include <curl/curl.h>
 #include <arpa/inet.h>
@@ -71,8 +73,8 @@ struct Test {
  bool rejected_tls(){
   auto h=req("GET","/health");ok(0xd1,{h,0,0,0,0,0,0});auto v=wait(h);
   auto r=call(0xd2,{h,0});bool rejected=v.state==rex_http::State::failed&&v.http_status==0&&v.transport_error==CURLE_PEER_FAILED_VERIFICATION&&r.error==Error::transport_failure;
-  std::printf("  TLS failure code: %d\n",v.transport_error);
-  if(logfile)std::fprintf(logfile,"  TLS failure code: %d\n",v.transport_error);
+  std::printf("  TLS code %d, HTTP %ld, state %d\n",v.transport_error,v.http_status,int(v.state));
+  if(logfile)std::fprintf(logfile,"  TLS code %d, HTTP %ld, state %d\n",v.transport_error,v.http_status,int(v.state));
   ok(0xcc,{h});return rejected;
  }
 };
@@ -80,26 +82,38 @@ template<class F> void checked(const char* name,F f){try{report(name,f());}catch
 static int run(const std::string& ip,const std::string& dir){
  struct in_addr a{};if(inet_pton(AF_INET,ip.c_str(),&a)!=1){report("IPv4 config",false);return 1;}
  report("IPv4 config",true);
+ const char* version=curl_version();
+ std::printf("TLS backend: %.110s\n",version);
+ if(logfile)std::fprintf(logfile,"TLS backend: %s\n",version);
+ checked("Distinct CA files",[&]{
+  auto read=[](const std::string& path){std::ifstream f(path,std::ios::binary);std::ostringstream s;s<<f.rdbuf();if(!f)throw std::runtime_error("CA not readable");return s.str();};
+  auto a=read(dir+"/ca.pem"),b=read(dir+"/other-ca.pem");
+  auto hash=[](const std::string& x){uint32_t h=2166136261u;for(unsigned char c:x)h=(h^c)*16777619u;return h;};
+  std::printf("  CA %zu/%08x OTHER %zu/%08x\n",a.size(),hash(a),b.size(),hash(b));
+  if(logfile)std::fprintf(logfile,"  CA %zu/%08x OTHER %zu/%08x\n",a.size(),hash(a),b.size(),hash(b));
+  return !a.empty()&&!b.empty()&&a!=b;
+ });
  checked("Bridge disabled by default",[]{Test t(Profile{});return t.call(0xc9,{0,0}).error==Error::unsupported;});
  auto make=[&](int port,const char* ca){return profile(ip,port,dir+"/"+ca);};
+ checked("Untrusted CA before valid",[&]{Test t(make(8443,"other-ca.pem"));t.init(ip,8443);return t.rejected_tls();});
  checked("HTTPS 200 and body",[&]{Test t(make(8443,"ca.pem"));t.init(ip,8443);return t.get("/health",200,"NX-XHTTP-OK");});
  checked("HTTPS POST stream",[&]{Test t(make(8443,"ca.pem"));t.init(ip,8443);return t.post();});
  checked("HTTP 401 unchanged",[&]{Test t(make(8443,"ca.pem"));t.init(ip,8443);return t.get("/denied",401,"DENIED");});
  checked("HTTP 403 unchanged",[&]{Test t(make(8443,"ca.pem"));t.init(ip,8443);return t.get("/forbidden",403,"FORBIDDEN");});
  checked("HTTP redirect not followed",[&]{Test t(make(8443,"ca.pem"));t.init(ip,8443);return t.get("/redirect",302,"REDIRECT");});
- checked("Untrusted CA rejected",[&]{Test t(make(8443,"other-ca.pem"));t.init(ip,8443);return t.rejected_tls();});
+ checked("Untrusted CA after valid",[&]{Test t(make(8443,"other-ca.pem"));t.init(ip,8443);return t.rejected_tls();});
  checked("Wrong TLS hostname rejected",[&]{Test t(make(8444,"ca.pem"));t.init(ip,8444);return t.rejected_tls();});
  checked("Different origin rejected",[&]{Test t(make(8443,"ca.pem"));t.init(ip,8443);auto r=t.call(0xcd,{t.s,t.m.text(0x200,"example.invalid"),8443,0});return r.error==Error::unsupported;});
  checked("Invalid guest pointer rejected",[&]{Test t(make(8443,"ca.pem"));t.init(ip,8443);return t.call(0xcd,{t.s,0xffffffffu,8443,0}).error==Error::invalid_memory;});
- std::printf("Total: %d/11 PASS\n",11-failures);
- if(logfile)std::fprintf(logfile,"Total: %d/11 PASS\n",11-failures);
+ std::printf("Total: %d/13 PASS\n",13-failures);
+ if(logfile)std::fprintf(logfile,"Total: %d/13 PASS\n",13-failures);
  return failures?1:0;
 }
 int main(int argc,char**argv){
 #ifdef __SWITCH__
  (void)argc;(void)argv;consoleInit(nullptr);PadState pad;padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);
  const std::string dir="sdmc:/switch/xhttp-probe";logfile=std::fopen((dir+"/result.txt").c_str(),"w");
- std::printf("NX XHTTP Probe - independent lab\n");
+ std::printf("NX XHTTP Probe v0.2 - TLS isolation\n");
  auto rc=socketInitializeDefault();int ret=1;
  if(R_SUCCEEDED(rc)){
   FILE*f=std::fopen((dir+"/host.txt").c_str(),"r");char ip[64]={};

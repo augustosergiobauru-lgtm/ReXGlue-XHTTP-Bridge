@@ -29,7 +29,7 @@ jobs:
       - name: Package NRO
         run: |
           mkdir -p package/switch/xhttp-probe
-          "$DEVKITPRO/tools/bin/nacptool" --create "NX XHTTP Probe" "Network Lab" "0.1.0" /tmp/xhttp-probe/probe.nacp
+          "$DEVKITPRO/tools/bin/nacptool" --create "NX XHTTP Probe" "Network Lab" "0.2.0" /tmp/xhttp-probe/probe.nacp
           "$DEVKITPRO/tools/bin/elf2nro" /tmp/xhttp-probe/xhttp-probe package/switch/xhttp-probe/xhttp-probe.nro --nacp=/tmp/xhttp-probe/probe.nacp --icon="$DEVKITPRO/libnx/default_icon.jpg"
           cp nx-xhttp-probe/https_server.py nx-xhttp-probe/README.md package/
           sha256sum package/switch/xhttp-probe/xhttp-probe.nro

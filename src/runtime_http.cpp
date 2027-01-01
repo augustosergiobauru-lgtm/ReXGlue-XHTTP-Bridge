@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <limits>
+#include <fstream>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -239,7 +240,29 @@ void Runtime::send(Handle h){
         set(c,CURLOPT_PROTOCOLS,long(CURLPROTO_HTTPS));
 #endif
         set(c,CURLOPT_SSL_VERIFYPEER,1L);set(c,CURLOPT_SSL_VERIFYHOST,2L);set(c,CURLOPT_SSLVERSION,CURL_SSLVERSION_TLSv1_2);
-        if(!r.opts.ca_file.empty())set(c,CURLOPT_CAINFO,r.opts.ca_file.c_str());
+        if(!r.opts.ca_file.empty()){
+            // Explicit lab CA: read the exact bytes, with no cached trust or TLS session reuse.
+            std::ifstream ca(r.opts.ca_file,std::ios::binary|std::ios::ate);
+            require(bool(ca),"cannot open explicit CA");
+            const auto size=ca.tellg();
+            require(size>0&&size<=256*1024,"invalid explicit CA size");
+            std::string pem(static_cast<std::size_t>(size),'\0');
+            ca.seekg(0);ca.read(pem.data(),static_cast<std::streamsize>(pem.size()));
+            require(bool(ca),"cannot read explicit CA");
+#if LIBCURL_VERSION_NUM >= 0x074d00
+            curl_blob blob{pem.data(),pem.size(),CURL_BLOB_COPY};
+            set(c,CURLOPT_CAINFO_BLOB,&blob);
+#else
+            throw std::runtime_error("explicit CA blob support required");
+#endif
+            set(c,CURLOPT_CAPATH,static_cast<const char*>(nullptr));
+#if LIBCURL_VERSION_NUM >= 0x075700
+            set(c,CURLOPT_CA_CACHE_TIMEOUT,0L);
+#endif
+            set(c,CURLOPT_SSL_SESSIONID_CACHE,0L);
+            set(c,CURLOPT_FRESH_CONNECT,1L);
+            set(c,CURLOPT_FORBID_REUSE,1L);
+        }
         set(c,CURLOPT_CONNECTTIMEOUT_MS,r.opts.connect_timeout_ms);set(c,CURLOPT_TIMEOUT_MS,r.opts.timeout_ms);
         if(r.no_reuse){set(c,CURLOPT_FORBID_REUSE,1L);set(c,CURLOPT_FRESH_CONNECT,1L);}
         if(r.receive_idle_ms){set(c,CURLOPT_NOPROGRESS,0L);set(c,CURLOPT_XFERINFOFUNCTION,&Impl::progress);set(c,CURLOPT_XFERINFODATA,&r);}
