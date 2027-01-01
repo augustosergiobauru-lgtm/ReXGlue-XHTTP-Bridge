@@ -9,8 +9,10 @@ The test checks 19 observations including thread creation/join and real
 transport, CA/hostname rejection, 401/403, redirect and wrong pointer/base.
 No title module or actual PowerPC code is loaded. No automatic callbacks,
 title authentication, or full port compatibility is established.
-The NRO requires the memory/runtime capacity of a full-memory homebrew
-session; errors can occur prior to main if the SDK startup fails.
+The SDK explicitly sets AppletType_Application. Use full-memory hbmenu
+(not Album/Applet Mode); startup can fail before main in Applet Mode.
+The SDK links whole-archive to preserve the real guest-memory exception
+handler and static registrations.
 Use only this separate homebrew; do not overwrite any installed game.
 Start HTTPS lab server using the existing Termux Python script:
   python https_server.py --ip 192.168.1.5 --output ~/storage/downloads/rex-runtime-probe
