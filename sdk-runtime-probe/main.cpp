@@ -3,6 +3,8 @@
 #include <rex/system/xthread.h>
 #include <rex/system/thread_state.h>
 #include <rex/system/xmemory.h>
+#include <rex/system/function_dispatcher.h>
+#include <cstdlib>
 #include "rex_sdk_binding.hpp"
 #include <switch.h>
 #include <arpa/inet.h>
@@ -26,7 +28,7 @@ namespace sdk=rex_xhttp::sdk;
 #define DECL(n) REX_HOOK_RAW(__imp__NetDll_XHttp##n);
 DECL(Startup) DECL(Shutdown) DECL(Open) DECL(CloseHandle) DECL(Connect)
 DECL(OpenRequest) DECL(SendRequest) DECL(ReceiveResponse) DECL(QueryHeaders)
-DECL(ReadData) DECL(WriteData) DECL(DoWork)
+DECL(ReadData) DECL(WriteData) DECL(DoWork) DECL(SetStatusCallback) DECL(QueryOption)
 #undef DECL
 #define X(n) __imp__NetDll_XHttp##n
 static FILE* log_file=nullptr;
@@ -40,7 +42,7 @@ struct Test {
  rex::memory::Memory& memory;
  PPCContext& ctx;
  Word buf=0,s=0,c=0;
- bool attached=false;
+ bool attached=false,registration_mode=false;
  Test(rex::memory::Memory& m,PPCContext& pc):memory(m),ctx(pc){
   buf=memory.SystemHeapAlloc(4096);ensure(buf!=0,"SystemHeapAlloc failed");
  }
@@ -60,9 +62,9 @@ struct Test {
   return {Word(ctx.r3.u64),XThread::GetLastError()};
  }
  Word ok(PPCFunc* f,std::initializer_list<Word> a={}){auto r=call(f,a);if(r.error||!r.value){char b[90];std::snprintf(b,sizeof b,"export error=%u value=%u",r.error,r.value);throw std::runtime_error(b);}return r.value;}
- void init(const std::string& ip,unsigned port,const std::string& ca){
-  Profile p;p.enabled=true;p.allowed_origin="https://"+ip+":"+std::to_string(port);p.tls.ca_file=ca;p.tls.connect_timeout_ms=3000;p.tls.timeout_ms=7000;p.observe_transport=true;p.streaming_upload=true;
-  ensure(sdk::attach(std::move(p)),"binding attach failed");attached=true;
+ void init(const std::string& ip,unsigned port,const std::string& ca,bool registration=false){
+  Profile p;p.enabled=true;p.allowed_origin="https://"+ip+":"+std::to_string(port);p.tls.ca_file=ca;p.tls.connect_timeout_ms=3000;p.tls.timeout_ms=7000;p.observe_transport=true;p.streaming_upload=true;p.status_callback_registration=registration;
+  ensure(sdk::attach(std::move(p)),"binding attach failed");attached=true;registration_mode=registration;
   ok(X(Startup),{0,0});s=ok(X(Open),{text(0x100,"rex-sdk-runtime-probe"),1,0,0,0});c=ok(X(Connect),{s,text(0x200,ip),port,0});
  }
  Word req(const char* method,const char* path){return ok(X(OpenRequest),{c,text(0x300,method),text(0x400,path),0,0,0,0x00800000});}
@@ -71,7 +73,7 @@ struct Test {
   while(std::chrono::steady_clock::now()<end){
    ok(X(DoWork),{s,50});ObservationBatch batch;ensure(sdk::take_network_observations(batch)&&!batch.overflow,"observation drain failed");
    for(const auto& e:batch.events)if(e.request==h&&(e.kind==ObservationKind::transport_complete||e.kind==ObservationKind::transport_error)){
-    ensure(e.callback==0,"unexpected registration");return e.status;
+    ensure(registration_mode||e.callback==0,"unexpected registration");return e.status;
    }
   }throw std::runtime_error("completion timeout");
  }
@@ -82,6 +84,74 @@ struct Test {
  bool tls_rejected(){auto h=req("GET","/health");ok(X(SendRequest),{h,0,0,0,0,0,0});auto st=wait(h);auto r=call(X(ReceiveResponse),{h,0});bool good=st.state==rex_http::State::failed&&st.http_status==0&&st.transport_error==CURLE_PEER_FAILED_VERIFICATION&&r.value==0&&r.error==31;ok(X(CloseHandle),{h});return good;}
  void finish(){ok(X(CloseHandle),{c});ok(X(CloseHandle),{s});ok(X(Shutdown));sdk::detach();attached=false;}
 };
+
+namespace {
+constexpr Word lab_callback_address=0x81000100;
+constexpr Word lab_unknown_address=0x81000104;
+struct LabCallbackTrace {
+ unsigned calls=0;
+ std::array<Word,5> args{};
+ Word payload=0;
+ bool nested_rejected=false;
+ bool expected_payload=false;
+ Word expected_handle=0;
+};
+thread_local LabCallbackTrace lab;
+void synthetic_callback(PPCContext& ctx,uint8_t* base){
+ ++lab.calls;
+ lab.args={Word(ctx.r3.u64),Word(ctx.r4.u64),Word(ctx.r5.u64),Word(ctx.r6.u64),Word(ctx.r7.u64)};
+ // Read only this fixture's own, explicitly validated arena payload.
+ if(lab.expected_handle&&lab.args[0]==lab.expected_handle&&lab.args[3]==lab.expected_handle+4&&lab.args[4]==4){
+   const auto* p=base+lab.args[3];
+   lab.payload=(Word(p[0])<<24)|(Word(p[1])<<16)|(Word(p[2])<<8)|Word(p[3]);lab.expected_payload=true;
+ }
+ sdk::CallbackContract c{true,lab_callback_address,5,256};
+ sdk::CallbackInvocation v{lab_callback_address,{1,2,3,4,5},5};
+ lab.nested_rejected=sdk::dispatch_verified_callback(c,v).status==sdk::CallbackStatus::reentrant;
+ ctx.r3.u64=0x12345678;ctx.r12.u64=0xabcddcba;
+}
+void callback_tests(rex::Runtime& runtime,rex::memory::Memory& m,PPCContext& ctx,const std::string& ip,const std::string& dir){
+ auto* fd=runtime.function_dispatcher();
+ bool table=fd&&fd->InitializeFunctionTable(0x81000000,0x1000,0x81000000,0x10000,false,0x81010000)&&fd->SetFunction(lab_callback_address,&synthetic_callback)&&fd->GetFunction(lab_callback_address)==&synthetic_callback;
+ report("Synthetic SDK function table",table);
+ if(!table)return;
+ try {
+   Test t(m,ctx);t.init(ip,8443,dir+"/ca.pem",true);
+   auto h=t.req("GET","/health");
+   checked("SDK callback registration",[&]{auto r=t.call(X(SetStatusCallback),{h,lab_callback_address,0x800,0});return !r.error&&r.value==0;});
+   checked("SDK callback query BE buffer",[&]{t.put(0x600,4);return t.ok(X(QueryOption),{h,1,t.at(0x610),t.at(0x600)})==1&&t.get(0x610)==lab_callback_address&&t.get(0x600)==4;});
+   checked("Unknown callback rejected",[&]{auto r=t.call(X(SetStatusCallback),{h,lab_unknown_address,0x800,0});return r.error==998;});
+   sdk::CallbackContract c{true,lab_callback_address,5,256};
+   sdk::CallbackInvocation v{lab_callback_address,{0xabcdef01,0xffffffff,0,1,42},5};
+   lab={};
+   checked("Unverified contract blocked",[&]{auto off=c;off.verified=false;return sdk::dispatch_verified_callback(off,v).status==sdk::CallbackStatus::disabled&&lab.calls==0;});
+   checked("SDK ExecuteTrap and context restoration",[&]{
+     auto sp=ctx.r1.u64, r3=ctx.r3.u64, r12=ctx.r12.u64,lr=static_cast<uint64_t>(ctx.lr);
+     auto result=sdk::dispatch_verified_callback(c,v);
+     return result.status==sdk::CallbackStatus::dispatched&&result.raw_return==0x12345678&&lab.calls==1&&lab.args==std::array<Word,5>{0xabcdef01,0xffffffff,0,1,42}&&lab.nested_rejected&&ctx.r1.u64==sp&&ctx.r3.u64==r3&&ctx.r12.u64==r12&&static_cast<uint64_t>(ctx.lr)==lr;
+   });
+   lab={};lab.expected_handle=h;
+   checked("Verified pre-send close callback",[&]{
+     auto result=sdk::close_verified_xhttp_pre_send(1,h,c);
+     return result.closed&&result.notification.status==sdk::CallbackStatus::dispatched&&lab.calls==1&&lab.args==std::array<Word,5>{h,0,0x800,h+4,4}&&lab.expected_payload&&lab.payload==h;
+   });
+   checked("Closed callback is one-shot",[&]{
+     auto again=sdk::close_verified_xhttp_pre_send(1,h,c);auto stale=t.call(X(CloseHandle),{h});return !again.closed&&lab.calls==1&&!stale.value&&stale.error;
+   });
+   checked("Network completion does not invoke guest",[&]{
+     auto h2=t.req("GET","/health");auto reg=t.call(X(SetStatusCallback),{h2,lab_callback_address,0x800,0});
+     if(reg.error)return false;
+     t.ok(X(SendRequest),{h2,0,0,0,0,0,0});auto st=t.wait(h2);
+     // The old transport sample has a registered callback metadata address;
+     // no automatic invocation is permitted by the SDK integration.
+     auto done=st.state==rex_http::State::completed&&st.http_status==200&&lab.calls==1;
+     t.ok(X(CloseHandle),{h2});return done&&lab.calls==1;
+   });
+   t.finish();
+ }catch(const std::exception&e){message(e.what());report("Callback fixture exception",false);}
+}
+}
+
 static int worker(rex::Runtime& runtime,const std::string& ip,const std::string& dir){
  auto* ts=rex::runtime::ThreadState::Get();
  auto* th=XThread::Current();
@@ -102,13 +172,21 @@ static int worker(rex::Runtime& runtime,const std::string& ip,const std::string&
  checked("Invalid guest pointer rejected",[&]{return run(8443,"ca.pem",[](Test&t){auto r=t.call(X(Connect),{t.s,0xffffffffu,8443,0});return !r.value&&r.error==998;});});
  checked("Incorrect SDK memory base rejected",[&]{return run(8443,"ca.pem",[](Test&t){auto r=t.call(X(DoWork),{t.s,0},true);return !r.value&&r.error==998;});});
  checked("Detach restores fail-closed",[&]{Test t(m,ctx);auto r=t.call(X(Startup),{0,0});return !r.value&&r.error==50;});
+ callback_tests(runtime,m,ctx,ip,dir);
  return failed?1:0;
 }
+static constexpr const char* exit_path="sdmc:/switch/rex-runtime-probe/exit-trace.txt";
+static void exit_stage(const char* stage){if(auto* f=std::fopen(exit_path,"a")){std::fprintf(f,"%s\n",stage);std::fclose(f);}}
+static void crt_stage(){exit_stage("atexit entered");}
+extern "C" void userAppExit(){exit_stage("libnx userAppExit entered (before default services close)");}
 int main(){
  consoleInit(nullptr);PadState pad;padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);
  const std::string dir="sdmc:/switch/rex-runtime-probe";
+ if(auto* f=std::fopen(exit_path,"w"))std::fclose(f);
+ std::atexit(crt_stage);exit_stage("main entered");
  log_file=std::fopen((dir+"/result.txt").c_str(),"w");
- message("ReXGlue runtime probe - no title code");
+ message("ReXGlue runtime callback probe v0.2 - no title code");
+ {char b[100];u64 avail=0,used=0;auto ar=svcGetInfo(&avail,InfoType_TotalMemorySize,CUR_PROCESS_HANDLE,0);auto ur=svcGetInfo(&used,InfoType_UsedMemorySize,CUR_PROCESS_HANDLE,0);std::snprintf(b,sizeof b,"Applet type=%d total=%llu used=%llu rc=%x/%x",int(appletGetAppletType()),(unsigned long long)avail,(unsigned long long)used,unsigned(ar),unsigned(ur));message(b);}
  char ip[64]={};FILE*f=std::fopen((dir+"/host.txt").c_str(),"r");
  if(f){if(!std::fgets(ip,sizeof ip,f))ip[0]=0;std::fclose(f);}ip[std::strcspn(ip,"\r\n \t")]=0;
  in_addr addr{};bool ipv4=inet_pton(AF_INET,ip,&addr)==1;auto raw=ntohl(addr.s_addr);ipv4=ipv4&&((raw>>24)==10||(raw>>20)==0xac1||(raw>>16)==0xc0a8);
@@ -126,17 +204,17 @@ int main(){
      auto thread=rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(runtime.kernel_state(),128*1024,0,[&](){while(!start.load(std::memory_order_acquire))svcSleepThread(1000000);return worker(runtime,ip,dir);}));
      bool created=thread->Create()==0;report("SDK XHostThread created",created);
      if(created){message("Waiting for SDK hardware results...");start.store(true,std::memory_order_release);auto result=thread->Wait(0,0,0,nullptr);report("SDK thread joined",result==0);}
-     thread.reset();
-     runtime.Shutdown();message("SDK shutdown returned");
+     thread.reset();exit_stage("SDK thread released");
+     runtime.Shutdown();message("SDK shutdown returned");exit_stage("Runtime::Shutdown returned");
     }
    }catch(const std::exception&e){message(e.what());report("SDK setup/worker exception",false);}
-   socketExit();
+   exit_stage("Runtime destructor returned");socketExit();exit_stage("socketExit returned");
   }
  }
- char summary[96];std::snprintf(summary,sizeof summary,"Observed: %u PASS, %u FAIL (expected 19 PASS)",passed,failed);message(summary);
- if(passed!=19||failed)message("INCOMPLETE - inspect result.txt");else message("ALL SDK RUNTIME CHECKS PASSED");
+ char summary[96];std::snprintf(summary,sizeof summary,"Observed: %u PASS, %u FAIL (expected 28 PASS)",passed,failed);message(summary);
+ if(passed!=28||failed)message("INCOMPLETE - inspect result.txt");else message("ALL SDK RUNTIME CHECKS PASSED");
  if(log_file){std::fclose(log_file);log_file=nullptr;}
- message("Press + to exit.");
+ exit_stage("result.txt closed");message("Press + to exit.");exit_stage("waiting for +");
  while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(nullptr);}
- consoleExit(nullptr);return failed||passed!=19;
+ exit_stage("applet loop returned");consoleExit(nullptr);exit_stage("consoleExit returned; returning main");return failed||passed!=28;
 }

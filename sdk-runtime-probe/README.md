@@ -1,22 +1,10 @@
-# ReXGlue physical runtime probe
-Independent diagnostic, no title input. Builds against the exact public SDK
-and experimental bridge; doesn't call a mock Bridge or create guest images.
-It starts Runtime::Setup in tool mode (no graphics, input or audio backend)
-and an actual XHostThread with a real guest PPCContext and SDK guest memory.
-The original synthetic calls are delivered to the native SDK XHTTP exports.
-Only a private IPv4 lab fixture is allowed, no external EA/Nintendo service.
-The test checks 19 observations including thread creation/join and real
-transport, CA/hostname rejection, 401/403, redirect and wrong pointer/base.
-No title module or actual PowerPC code is loaded. No automatic callbacks,
-title authentication, or full port compatibility is established.
-The SDK explicitly sets AppletType_Application. Use full-memory hbmenu
-(not Album/Applet Mode); startup can fail before main in Applet Mode.
-The SDK links whole-archive to preserve the real guest-memory exception
-handler and static registrations.
-Use only this separate homebrew; do not overwrite any installed game.
-Start HTTPS lab server using the existing Termux Python script:
+# Physical SDK runtime callback probe v0.2
+
+Separate lab diagnostic only, compiled with pinned public ReXGlue SDK; no title material, no game authentication changes, no automatic guest network callbacks. Preserves the prior 19 checks and adds 9 checks for a synthetic registered C++ fixture reached through the SDK's real guest function table, callback registration/query, rejected unknown address, disabled contract, ExecuteTrap context restoration/reentrant rejection, verified pre-send close payload, one-shot close, and no automatic guest callback during real HTTP. Expected 28 PASS, 0 FAIL. This is a self-authored fixture, not recompiled title code or proof of title ABI.
+
+The previous physical log proved 19 PASS and SDK shutdown returned, but a fatal screen was reported. Supplied older crash reports do not identify this probe. The prior log closed before the applet loop/console exit, so the cause has not been proved. v0.2 adds exit-trace.txt markers for main, thread release, SDK shutdown/destructor, socket exit, result log close, applet loop return, consoleExit, atexit and libnx userAppExit. Also records actual applet type and memory figures. Does not alter loader, system settings, applet exit commands, or fake memory. The SDK's default applet type is Application, but libnx envSetup can override it from loader metadata. Prior 19 PASS do not establish safe applet exit. Full memory launch remains recommended. Do not repeat a crash; use the new log if it occurs. No actual hardware execution of v0.2 yet.
+
+When explicitly ready to run a new isolated test, use existing synthetic HTTPS server:
   python https_server.py --ip 192.168.1.5 --output ~/storage/downloads/rex-runtime-probe
-Copy the generated ca.pem, other-ca.pem and host.txt alongside the NRO in
-sdmc:/switch/rex-runtime-probe. Leave server active during the test.
-Certificates expire after two days. Verify console clock if TLS fails.
-Expected screen: 19 PASS, 0 FAIL. result.txt records observed stages.
+
+Copy the new NRO and generated CA files/host.txt to sdmc:/switch/rex-runtime-probe. Preserve old result.txt first; keep the server running during the check. If the screen shows final results, record them before closing. Send result.txt and exit-trace.txt after returning to hbmenu or after restart. Certificates expire in 2 days. Do not install or change the game or system.
