@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Spawnn-7/FIFA-16-nx
-          ref: 13051fa1ba4b4d144b3b03f738d5fa0874d1f74d
+          ref: 8695245484c6520319bf0694491c223954b60bee
           path: public-port
           persist-credentials: false
           sparse-checkout: |
@@ -41,7 +41,7 @@ jobs:
           fi
       - name: Prepare exact public SDK copy
         run: |
-          test "$(git -C public-port rev-parse HEAD)" = 13051fa1ba4b4d144b3b03f738d5fa0874d1f74d
+          test "$(git -C public-port rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
           test ! -d public-port/app/generated
           python3 integration/prepare-sdk.py --sdk-copy public-port/sdk
           python3 integration/prepare-public-ffmpeg.py public-port switch
