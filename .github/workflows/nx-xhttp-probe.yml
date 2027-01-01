@@ -1,0 +1,40 @@
+name: NX XHTTP physical diagnostic
+on:
+  push:
+    branches: [nx-xhttp-probe]
+    paths:
+      - 'nx-xhttp-probe/**'
+      - '.github/workflows/nx-xhttp-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: dkp-pacman -S --needed --noconfirm switch-curl
+      - name: Build diagnostic
+        run: |
+          if ! command -v cmake || ! command -v pkg-config; then
+            apt-get update
+            apt-get install -y cmake pkg-config
+          fi
+          cmake -S nx-xhttp-probe -B /tmp/xhttp-probe -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_CXX_COMPILER="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-g++" -DDEVKITPRO="$DEVKITPRO"
+          cmake --build /tmp/xhttp-probe --parallel 2
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h /tmp/xhttp-probe/xhttp-probe
+      - name: Package NRO
+        run: |
+          mkdir -p package/switch/xhttp-probe
+          "$DEVKITPRO/tools/bin/nacptool" --create "NX XHTTP Probe" "Network Lab" "0.1.0" /tmp/xhttp-probe/probe.nacp
+          "$DEVKITPRO/tools/bin/elf2nro" /tmp/xhttp-probe/xhttp-probe package/switch/xhttp-probe/xhttp-probe.nro --nacp=/tmp/xhttp-probe/probe.nacp --icon="$DEVKITPRO/libnx/default_icon.jpg"
+          cp nx-xhttp-probe/https_server.py nx-xhttp-probe/README.md package/
+          sha256sum package/switch/xhttp-probe/xhttp-probe.nro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NX-XHTTP-Probe-SD
+          path: package/
+          if-no-files-found: error
