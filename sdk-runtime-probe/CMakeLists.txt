@@ -6,7 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_subdirectory(../integration/runtime-target-check runtime-gate EXCLUDE_FROM_ALL)
 add_executable(rex_runtime_probe main.cpp)
 target_include_directories(rex_runtime_probe PRIVATE ../include ../integration)
-target_include_directories(rex_runtime_probe BEFORE SYSTEM PRIVATE "${PUBLIC_SDK_ROOT}/switch_compat")
+target_include_directories(rex_runtime_probe SYSTEM BEFORE PRIVATE "${PUBLIC_SDK_ROOT}/switch_compat")
 target_link_libraries(rex_runtime_probe PRIVATE rexruntime rexglue_switch_startup rex::nvk nx)
 # Match the SDK's own Switch target link policy: the real guest memory
 # exception handler, static registrations and cvars require whole archive.
