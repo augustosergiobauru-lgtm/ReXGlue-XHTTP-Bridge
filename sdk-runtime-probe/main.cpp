@@ -31,9 +31,12 @@ DECL(OpenRequest) DECL(SendRequest) DECL(ReceiveResponse) DECL(QueryHeaders)
 DECL(ReadData) DECL(WriteData) DECL(DoWork) DECL(SetStatusCallback) DECL(QueryOption) DECL(SetOption)
 #undef DECL
 #define X(n) __imp__NetDll_XHttp##n
+extern "C" const char* RexAppBuildStamp(){return "ReXGlue Runtime Callback Probe v0.3.0";}
 static FILE* log_file=nullptr;
 static unsigned passed=0,failed=0;
-static void message(const char* s){std::puts(s);if(log_file){std::fprintf(log_file,"%s\n",s);std::fflush(log_file);}consoleUpdate(nullptr);}
+static std::atomic_bool console_messages{true};
+// The SDK worker records evidence but never calls console / framebuffer APIs.
+static void message(const char* s){if(console_messages.load(std::memory_order_relaxed))std::puts(s);if(log_file){std::fprintf(log_file,"%s\n",s);std::fflush(log_file);}}
 static void report(const char* s,bool ok){char b[180];std::snprintf(b,sizeof b,"%s: %s",s,ok?"PASS":"FAIL");message(b);if(ok)++passed;else ++failed;}
 template<class F> void checked(const char* s,F f){try{report(s,f());}catch(const std::exception&e){message(e.what());report(s,false);}catch(...){report(s,false);}}
 static void ensure(bool yes,const char* msg){if(!yes)throw std::runtime_error(msg);}
@@ -222,7 +225,7 @@ int main(){
  if(auto* f=std::fopen(exit_path,"w"))std::fclose(f);
  std::atexit(crt_stage);exit_stage("main entered");
  log_file=std::fopen((dir+"/result.txt").c_str(),"w");
- message("ReXGlue runtime callback probe v0.2 - no title code");
+ message("ReXGlue runtime callback probe v0.3 - no title code");
  {char b[100];u64 avail=0,used=0;auto ar=svcGetInfo(&avail,InfoType_TotalMemorySize,CUR_PROCESS_HANDLE,0);auto ur=svcGetInfo(&used,InfoType_UsedMemorySize,CUR_PROCESS_HANDLE,0);std::snprintf(b,sizeof b,"Applet type=%d total=%llu used=%llu rc=%x/%x",int(appletGetAppletType()),(unsigned long long)avail,(unsigned long long)used,unsigned(ar),unsigned(ur));message(b);}
  char ip[64]={};FILE*f=std::fopen((dir+"/host.txt").c_str(),"r");
  if(f){if(!std::fgets(ip,sizeof ip,f))ip[0]=0;std::fclose(f);}ip[std::strcspn(ip,"\r\n \t")]=0;
@@ -233,6 +236,7 @@ int main(){
   if(net){
    try{
     message("Initializing real SDK (tool mode, no GPU)...");
+    exit_stage("initial console present begin");consoleUpdate(nullptr);exit_stage("initial console present returned");
     rex::Runtime runtime(std::filesystem::path{});
     rex::RuntimeConfig config;config.tool_mode=true;
     bool ready=runtime.Setup(std::move(config))==0;report("Runtime::Setup",ready);
@@ -240,7 +244,10 @@ int main(){
      std::atomic_bool start{false};
      auto thread=rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(runtime.kernel_state(),128*1024,0,[&](){while(!start.load(std::memory_order_acquire))svcSleepThread(1000000);return worker(runtime,ip,dir);}));
      bool created=thread->Create()==0;report("SDK XHostThread created",created);
-     if(created){message("Waiting for SDK hardware results...");start.store(true,std::memory_order_release);auto result=thread->Wait(0,0,0,nullptr);report("SDK thread joined",result==0);}
+     if(created){message("Waiting for SDK hardware results (details saved to result.txt)...");
+      exit_stage("worker status present begin");consoleUpdate(nullptr);exit_stage("worker status present returned");
+      console_messages.store(false,std::memory_order_release);start.store(true,std::memory_order_release);
+      auto result=thread->Wait(0,0,0,nullptr);console_messages.store(true,std::memory_order_release);report("SDK thread joined",result==0);}
      thread.reset();exit_stage("SDK thread released");
      runtime.Shutdown();message("SDK shutdown returned");exit_stage("Runtime::Shutdown returned");
     }
@@ -251,7 +258,11 @@ int main(){
  char summary[96];std::snprintf(summary,sizeof summary,"Observed: %u PASS, %u FAIL (expected 32 PASS)",passed,failed);message(summary);
  if(passed!=32||failed)message("INCOMPLETE - inspect result.txt");else message("ALL SDK RUNTIME CHECKS PASSED");
  if(log_file){std::fclose(log_file);log_file=nullptr;}
- exit_stage("result.txt closed");message("Press + to exit.");exit_stage("waiting for +");
- while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(nullptr);}
+ exit_stage("result.txt closed");message("Press + to exit. Full results: result.txt");
+ // Present the static final screen exactly once. No further framebuffer dequeue
+ // during the idle loop; the prior physical logs reported BadGfxDequeueBuffer.
+ exit_stage("final console present begin");consoleUpdate(nullptr);exit_stage("final console present returned");
+ exit_stage("waiting for + (no redraw)");
+ while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus){exit_stage("plus pressed");break;}svcSleepThread(16666667);}
  exit_stage("applet loop returned");consoleExit(nullptr);exit_stage("consoleExit returned; returning main");return failed||passed!=32;
 }
