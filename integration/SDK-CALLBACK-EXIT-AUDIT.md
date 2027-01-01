@@ -1,0 +1,7 @@
+# SDK callback and exit audit
+
+The supplied prior hardware log records 19/19 checks and a returned SDK Shutdown; the reported later fatal screen is not localized by that log. Older crash reports do not identify this run. The v0.2 probe instruments shutdown/destruction, socket exit, applet loop return, consoleExit, atexit and userAppExit, including observed applet type and memory size. No loader, system or title changes.
+
+Host regressions: callback gate 4/4; notification model 5/5; close dispatch 6/6 (15/15). Physical v0.2 checks pending. A self-authored callback in the SDK's own dispatcher verifies a laboratory contract only, never any FIFA function. Alternate call layouts are explicit lab options. Unknown option 12 remains unsupported. Network observations are not guest callbacks.
+
+Static supplied NRO audit previously identified 14 directly referenced XHTTP exports, 24 stubs, five candidate notification selectors. Registration, send/write/headers/read/error timing, guest scheduler ownership, buffer lifetime, and title ABI require authorized source or verified interoperability documentation. No automatic network callbacks, no authentication or license changes, no confirmed game integration.
