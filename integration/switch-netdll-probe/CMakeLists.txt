@@ -11,7 +11,9 @@ add_subdirectory("${PUBLIC_SDK_ROOT}" public-sdk EXCLUDE_FROM_ALL)
 add_executable(ReXGlue-NetDll-Probe main.cpp)
 target_include_directories(ReXGlue-NetDll-Probe BEFORE PRIVATE "${PUBLIC_SDK_ROOT}/switch_compat")
 target_link_libraries(ReXGlue-NetDll-Probe PRIVATE rexruntime rexglue_switch_startup rex::nvk nx)
-foreach(wrapper __wrap_wcsftime __wrap___ssvfiscanf_r __wrap__svfiprintf_r)
+# SDK Opus wrapper is defined in celt_short.cpp inside rexruntime; force
+# extraction before the portlib archive introduces its wrapped reference.
+foreach(wrapper __wrap_wcsftime __wrap___ssvfiscanf_r __wrap__svfiprintf_r __wrap_celt_decode_with_ec)
   target_link_options(ReXGlue-NetDll-Probe PRIVATE "LINKER:-u,${wrapper}")
 endforeach()
 target_link_options(ReXGlue-NetDll-Probe PRIVATE "LINKER:--no-undefined")
