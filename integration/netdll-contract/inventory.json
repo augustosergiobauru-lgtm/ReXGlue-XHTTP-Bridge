@@ -1,0 +1,184 @@
+{
+  "scope": "Generic public SDK, not title imports or protocol",
+  "sdk_pin": "8695245484c6520319bf0694491c223954b60bee",
+  "export_count": 25,
+  "entries": 19,
+  "stubs": 6,
+  "exports": [
+    {
+      "export": "NetDll_WSAStartup",
+      "registration": "entry",
+      "source_line": 1313,
+      "runtime_verified": false,
+      "note": "POSIX branch fills limited information; not a network authentication result"
+    },
+    {
+      "export": "NetDll_WSACleanup",
+      "registration": "entry",
+      "source_line": 1314,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_socket",
+      "registration": "entry",
+      "source_line": 1341,
+      "runtime_verified": false,
+      "note": "guest network permission/default remains unchanged"
+    },
+    {
+      "export": "NetDll_closesocket",
+      "registration": "entry",
+      "source_line": 1342,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_connect",
+      "registration": "entry",
+      "source_line": 1347,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_shutdown",
+      "registration": "entry",
+      "source_line": 1343,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_send",
+      "registration": "entry",
+      "source_line": 1353,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_recv",
+      "registration": "entry",
+      "source_line": 1351,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_select",
+      "registration": "entry",
+      "source_line": 1350,
+      "runtime_verified": false,
+      "note": "guest handle sets and timing path not executed by v1"
+    },
+    {
+      "export": "NetDll_ioctlsocket",
+      "registration": "entry",
+      "source_line": 1345,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_setsockopt",
+      "registration": "entry",
+      "source_line": 1344,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_getsockopt",
+      "registration": "stub",
+      "source_line": 1471,
+      "runtime_verified": false,
+      "note": "stub"
+    },
+    {
+      "export": "NetDll_getsockname",
+      "registration": "entry",
+      "source_line": 1470,
+      "runtime_verified": false,
+      "note": "limited synthesized local address; not verified against actual peer"
+    },
+    {
+      "export": "NetDll_getpeername",
+      "registration": "stub",
+      "source_line": 1469,
+      "runtime_verified": false,
+      "note": "stub"
+    },
+    {
+      "export": "NetDll_WSAGetLastError",
+      "registration": "entry",
+      "source_line": 1315,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_WSARecv",
+      "registration": "stub",
+      "source_line": 1375,
+      "runtime_verified": false,
+      "note": "stub"
+    },
+    {
+      "export": "NetDll_WSASend",
+      "registration": "stub",
+      "source_line": 1376,
+      "runtime_verified": false,
+      "note": "stub"
+    },
+    {
+      "export": "NetDll_WSARecvFrom",
+      "registration": "entry",
+      "source_line": 1316,
+      "runtime_verified": false,
+      "note": "overlapped path limited to offline sockets"
+    },
+    {
+      "export": "NetDll_WSASendTo",
+      "registration": "entry",
+      "source_line": 1317,
+      "runtime_verified": false,
+      "note": "registered; asynchronous host semantics not verified"
+    },
+    {
+      "export": "NetDll_WSAGetOverlappedResult",
+      "registration": "entry",
+      "source_line": 1374,
+      "runtime_verified": false,
+      "note": "registered; host overlapped operations not established"
+    },
+    {
+      "export": "NetDll_XNetStartup",
+      "registration": "entry",
+      "source_line": 1309,
+      "runtime_verified": false,
+      "note": "startup bookkeeping; no real XNet initialization established"
+    },
+    {
+      "export": "NetDll_XNetDnsLookup",
+      "registration": "entry",
+      "source_line": 1335,
+      "runtime_verified": false,
+      "note": "placeholder: result status is nonzero error; no DNS resolution"
+    },
+    {
+      "export": "NetDll_XNetDnsRelease",
+      "registration": "entry",
+      "source_line": 1336,
+      "runtime_verified": false,
+      "note": "registered; not full runtime evidence"
+    },
+    {
+      "export": "NetDll_XNetConnect",
+      "registration": "stub",
+      "source_line": 1402,
+      "runtime_verified": false,
+      "note": "stub"
+    },
+    {
+      "export": "NetDll_XNetGetConnectStatus",
+      "registration": "stub",
+      "source_line": 1407,
+      "runtime_verified": false,
+      "note": "stub"
+    }
+  ]
+}

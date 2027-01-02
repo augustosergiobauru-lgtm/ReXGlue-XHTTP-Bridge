@@ -1,0 +1,34 @@
+name: Audit generic public NetDll contract
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - integration/netdll-contract/**
+      - .github/workflows/netdll-contract.yml
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-sdk
+          persist-credentials: false
+          sparse-checkout: |
+            sdk/src/kernel/xam/xam_net.cpp
+            sdk/src/kernel/xam/select_set.h
+            sdk/include/rex/kernel/xam/wsa_wait_rule.h
+      - name: Check exact source and exported contract inventory
+        run: |
+          python3 integration/netdll-contract/audit.py public-sdk/sdk > /tmp/inventory.json
+          cmp /tmp/inventory.json integration/netdll-contract/inventory.json
+      - name: Compile and run actual SDK helpers
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -Ipublic-sdk/sdk/include -Ipublic-sdk/sdk/src/kernel/xam integration/netdll-contract/test_helpers.cpp -o /tmp/netdll-helpers
+          /tmp/netdll-helpers
