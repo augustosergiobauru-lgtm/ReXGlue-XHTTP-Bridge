@@ -51,13 +51,43 @@ jobs:
           test "$(git -C public-port rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
           test ! -e public-port/app
           python3 integration/prepare-public-ffmpeg.py public-port linux
+      - name: Restore compiler cache for SDK rebuilds
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: netdll-ccache-${{ runner.os }}-8695245484-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            netdll-ccache-${{ runner.os }}-8695245484-
+      - name: Configure bounded compilation resources
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache
+          ccache --max-size=1500M
+          ccache --zero-stats
+          n="$(nproc)"
+          mem="$(awk '/MemAvailable:/ {print int($2/1024/3000)}' /proc/meminfo)"
+          if [ "$n" -gt "$mem" ]; then n="$mem"; fi
+          if [ "$n" -gt 4 ]; then n=4; fi
+          if [ "$n" -lt 1 ]; then n=1; fi
+          echo "SDK_JOBS=$n" >> "$GITHUB_ENV"
+          echo "Compiling with $n parallel tasks (memory-limited)"
       - name: Build real SDK runtime and loopback export fixture
         run: |
           cmake -S integration/netdll-runtime -B runtime-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPUBLIC_SDK_ROOT="$PWD/public-port/sdk" \
             -DCMAKE_C_COMPILER="$SDK_CC" -DCMAKE_CXX_COMPILER="$SDK_CXX" \
             -DCMAKE_CXX_FLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14 -mssse3" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_OUTPUT_IN_BUILD=ON
-          cmake --build runtime-build --target netdll-runtime --parallel 2
+          cmake --build runtime-build --target netdll-runtime --parallel "$SDK_JOBS"
       - name: Execute actual guest exports in SDK runtime
         run: timeout 45s runtime-build/netdll-runtime
+      - name: Show cache statistics
+        if: always()
+        run: if command -v ccache >/dev/null; then ccache --show-stats; fi
+      - name: Save compiled object cache even when test fails
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: netdll-ccache-${{ runner.os }}-8695245484-${{ github.run_id }}-${{ github.run_attempt }}
