@@ -11,11 +11,20 @@ def settings(path):
     with path.open('rb') as stream:
         data = tomllib.load(stream)
     result = {}
-    for key in ('guest_network', 'net_offline_sockets'):
-        if key in data:
-            if type(data[key]) is not bool:
-                raise ValueError(f'{path.name}: invalid {key} type')
-            result[key] = data[key]
+    def visit(table, prefix=""):
+        # Mirror ApplyTomlTable in ReXGlue core/cvar.cpp. Ambiguous aliases
+        # must not be resolved using Python's dict traversal order.
+        for name, value in table.items():
+            key = prefix + name
+            if isinstance(value, dict):
+                visit(value, key + "_")
+            elif key in ("guest_network", "net_offline_sockets"):
+                if key in result:
+                    raise ValueError(f"{path.name}: conflicting definitions for {key}")
+                if type(value) is not bool:
+                    raise ValueError(f"{path.name}: unsupported value for {key}")
+                result[key] = value
+    visit(data)
     return result
 
 def inspect(root, cache=None, sd=None):
@@ -39,7 +48,14 @@ def inspect(root, cache=None, sd=None):
     print('Expected player file',name)
     if sd:
         path=sd/name
-        print('SD flags',settings(path) if path.is_file() else 'file missing')
+        flags = {}
+        if name == 'katamari.toml':
+            flags.update(settings(sources[0]))
+        if path.is_file():
+            flags.update(settings(path))
+        elif name == 'katamari.toml':
+            flags.update(settings(sources[1]))
+        print('Config overrides',flags or 'none')
     print('Static evidence only. Effective values and service calls require runtime evidence.')
 
 if __name__=='__main__':
