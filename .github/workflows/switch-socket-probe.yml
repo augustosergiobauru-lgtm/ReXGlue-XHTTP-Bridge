@@ -1,0 +1,82 @@
+name: Build independent Switch XSocket runtime probe
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - integration/switch-socket-probe/**
+      - .github/workflows/switch-socket-probe.yml
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -v -s integration/switch-socket-probe -p test_server.py
+  switch:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-port
+          persist-credentials: false
+          sparse-checkout: |
+            sdk
+            tools/switch/cmake
+      - name: Install Switch dependencies
+        run: |
+          dkp-pacman -S --needed --noconfirm switch-curl deko3d
+          if ! command -v cmake || ! command -v ninja || ! command -v pkg-config; then
+            apt-get update
+            apt-get install -y cmake ninja-build pkg-config
+          fi
+      - name: Prepare public dependencies only
+        run: |
+          test "$(git -C public-port rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
+          test ! -d public-port/app/generated
+          python3 integration/prepare-public-ffmpeg.py public-port switch
+      - name: Build real public rexruntime and standalone probe
+        run: |
+          cmake -S integration/switch-socket-probe -B switch-probe-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/public-port/tools/switch/cmake/switch-devkitA64.cmake" \
+            -DPUBLIC_SDK_ROOT="$PWD/public-port/sdk" \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_SWITCH_NVK=OFF -DREXGLUE_BUILD_TESTS=OFF \
+            -DREXGLUE_OUTPUT_IN_BUILD=ON
+          cmake --build switch-probe-build --target ReXGlue-Socket-Probe --parallel 2
+      - name: Verify real linked XSocket and create SD bundle
+        run: |
+          elf="$(cat switch-probe-build/probe-elf.txt)"
+          test -f "$elf"
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h "$elf" | grep AArch64
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm" -C --defined-only "$elf" > /tmp/probe-symbols.txt
+          for method in Initialize Connect Send Recv IOControl Close; do
+            grep -F "rex::system::XSocket::$method(" /tmp/probe-symbols.txt
+          done
+          mkdir -p package/switch/ReXGlue-Socket-Probe
+          cp "$elf.nro" package/switch/ReXGlue-Socket-Probe/
+          printf '%s\n' 'REPLACE_WITH_PHONE_IPV4' > package/switch/ReXGlue-Socket-Probe/server.txt
+          cp integration/switch-socket-probe/server.py integration/switch-socket-probe/README.md package/
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          root=Path("package")
+          nro=root/"switch/ReXGlue-Socket-Probe/ReXGlue-Socket-Probe.nro"
+          assert nro.read_bytes()[16:20]==b"NRO0", "invalid NRO"
+          with zipfile.ZipFile("ReXGlue-Socket-Probe-SD.zip","w",zipfile.ZIP_DEFLATED) as z:
+              for p in root.rglob("*"):
+                  if p.is_file(): z.write(p,p.relative_to(root))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReXGlue-Socket-Probe-SD
+          path: ReXGlue-Socket-Probe-SD.zip
+          if-no-files-found: error
