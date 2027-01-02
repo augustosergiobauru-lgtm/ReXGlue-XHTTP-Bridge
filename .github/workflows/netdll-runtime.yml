@@ -27,6 +27,25 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-18 ninja-build g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxfixes-dev libxss-dev libxtst-dev libx11-xcb-dev libxrender-dev libwayland-dev wayland-protocols libwayland-bin libdecor-0-dev libxkbcommon-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev libibus-1.0-dev libusb-1.0-0-dev libfribidi-dev libthai-dev libjack-dev libsndio-dev
+      - name: Select compiler with working C++23 std::expected
+        shell: bash
+        run: |
+          printf '#include <expected>\nint main(){std::expected<int,int> x(1);return *x-1;}\n' >/tmp/expected.cpp
+          for v in 21 20 19 18; do
+            if ! command -v clang++-$v >/dev/null; then
+              if apt-cache show clang-$v >/dev/null 2>&1; then
+                sudo apt-get install -y --no-install-recommends clang-$v || continue
+              fi
+            fi
+            if command -v clang++-$v >/dev/null && clang++-$v --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14 -std=c++23 /tmp/expected.cpp -o /tmp/expected && /tmp/expected; then
+              echo "SDK_CC=$(command -v clang-$v)" >> "$GITHUB_ENV"
+              echo "SDK_CXX=$(command -v clang++-$v)" >> "$GITHUB_ENV"
+              clang++-$v --version
+              exit 0
+            fi
+          done
+          echo "No compatible compiler found; SDK source remains unchanged."
+          exit 1
       - name: Verify SDK pin and prepare public dependencies
         run: |
           test "$(git -C public-port rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
@@ -36,7 +55,7 @@ jobs:
         run: |
           cmake -S integration/netdll-runtime -B runtime-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPUBLIC_SDK_ROOT="$PWD/public-port/sdk" \
-            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_C_COMPILER="$SDK_CC" -DCMAKE_CXX_COMPILER="$SDK_CXX" \
             -DCMAKE_CXX_FLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14 -mssse3" \
             -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_OUTPUT_IN_BUILD=ON
           cmake --build runtime-build --target netdll-runtime --parallel 2
