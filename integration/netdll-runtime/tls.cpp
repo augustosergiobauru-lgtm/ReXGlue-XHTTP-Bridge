@@ -109,68 +109,10 @@ struct GuestSocket{
     }
 };
 
-struct Tls {
-    std::unique_ptr<SSL_CTX,decltype(&SSL_CTX_free)> ctx{SSL_CTX_new(TLS_client_method()),SSL_CTX_free};
-    std::unique_ptr<SSL,decltype(&SSL_free)> ssl{nullptr,SSL_free};
-    GuestSocket& socket;
-    std::chrono::steady_clock::time_point deadline=std::chrono::steady_clock::now()+10s;
-    Tls(GuestSocket& s,const char* ca,const char* host):socket(s){
-        require(bool(ctx),"SSL_CTX");
-        require(SSL_CTX_set_min_proto_version(ctx.get(),TLS1_2_VERSION)==1,"min TLS");
-        SSL_CTX_set_verify(ctx.get(),SSL_VERIFY_PEER,nullptr);
-        require(SSL_CTX_load_verify_locations(ctx.get(),ca,nullptr)==1,"explicit lab trust anchor");
-        ssl.reset(SSL_new(ctx.get()));require(bool(ssl),"SSL");
-        require(SSL_set1_host(ssl.get(),host)==1,"hostname check");
-        require(SSL_set_tlsext_host_name(ssl.get(),host)==1,"SNI");
-        BIO* rb=BIO_new(BIO_s_mem());BIO* wb=BIO_new(BIO_s_mem());
-        if(!rb||!wb){BIO_free(rb);BIO_free(wb);throw std::runtime_error("BIO alloc");}
-        SSL_set_bio(ssl.get(),rb,wb);SSL_set_connect_state(ssl.get());
-    }
-    void bound(){require(std::chrono::steady_clock::now()<deadline,"TLS deadline");}
-    void flush(){
-        uint8_t b[256];BIO* out=SSL_get_wbio(ssl.get());
-        while(BIO_ctrl_pending(out)>0){bound();int n=BIO_read(out,b,sizeof(b));require(n>0,"BIO outgoing");socket.write(b,size_t(n));}
-    }
-    void feed(){
-        bound();uint8_t b[256];size_t n=socket.read(b,sizeof(b));
-        require(n>0,"unexpected TCP EOF");
-        require(BIO_write(SSL_get_rbio(ssl.get()),b,int(n))==int(n),"BIO incoming");
-    }
-    int handshake(){
-        for(;;){
-            bound();int r=SSL_do_handshake(ssl.get());int e=SSL_get_error(ssl.get(),r);
-            if(r==1){flush();return 1;}
-            if(e!=SSL_ERROR_WANT_READ&&e!=SSL_ERROR_WANT_WRITE)return 0;
-            flush();if(e==SSL_ERROR_WANT_READ)feed();
-        }
-    }
-    void exchange(){
-        const std::string request="GET /health HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-        for(;;){
-            bound();int r=SSL_write(ssl.get(),request.data(),int(request.size()));int e=SSL_get_error(ssl.get(),r);
-            flush();
-            if(r==int(request.size()))break;
-            require(e==SSL_ERROR_WANT_READ||e==SSL_ERROR_WANT_WRITE,"TLS write application bytes");
-            if(e==SSL_ERROR_WANT_READ)feed();
-        }
-        std::string response;char b[512];
-        while(response.size()<4096){
-            bound();int r=SSL_read(ssl.get(),b,sizeof(b));int e=SSL_get_error(ssl.get(),r);
-            flush();
-            if(r>0){
-                response.append(b,size_t(r));
-                if(response.find("\r\n\r\n")!=std::string::npos&&response.ends_with("SOCKET-LAB-OK"))break;
-            }else{
-                require(e==SSL_ERROR_WANT_READ||e==SSL_ERROR_WANT_WRITE,"TLS response read");
-                if(e==SSL_ERROR_WANT_READ)feed();
-            }
-        }
-        require(response.starts_with("HTTP/1.0 200")&&response.ends_with("SOCKET-LAB-OK"),"HTTPS response mismatch");
-    }
-};
+#include "sessions/transport.hpp"
 
 int main(int argc,char** argv){
-    if(argc!=4){std::fprintf(stderr,"usage: netdll-tls PORT CA BAD_CA\n");return 1;}
+    if(argc!=4){std::fprintf(stderr,"usage: netdll-tls PORT CA BAD_CA|--sessions\n");return 1;}
     try{
         unsigned long n=std::stoul(argv[1]);require(n>0&&n<=65535,"port");
         rex::Runtime runtime(std::filesystem::path{});rex::RuntimeConfig cfg{};cfg.tool_mode=true;
@@ -188,22 +130,29 @@ int main(int argc,char** argv){
                     ~ScopedLabNetwork(){using namespace rex::kernel::xam;REXCVAR_SET(guest_network,false);}
                 } loopback_lab_only;
                 require(g.call(__imp__NetDll_WSAStartup,{1,0x202,0})==0,"WSA startup");
-                {
-                    GuestSocket s(g,uint16_t(n));Tls t(s,argv[2],"localhost");
-                    require(t.handshake()==1&&SSL_get_verify_result(t.ssl.get())==X509_V_OK,"valid TLS");
-                    X509* peer=SSL_get1_peer_certificate(t.ssl.get());
-                    require(peer!=nullptr,"peer certificate absent");X509_free(peer);
-                    t.exchange();pass("verified HTTPS response through actual NetDll send/recv/select exports");
-                }
-                {
-                    GuestSocket s(g,uint16_t(n));Tls t(s,argv[2],"wrong.invalid");
-                    require(t.handshake()==0&&SSL_get_verify_result(t.ssl.get())==X509_V_ERR_HOSTNAME_MISMATCH,"wrong host not rejected");
-                    pass("wrong hostname rejected before application exchange");
-                }
-                {
-                    GuestSocket s(g,uint16_t(n));Tls t(s,argv[3],"localhost");
-                    require(t.handshake()==0&&SSL_get_verify_result(t.ssl.get())!=X509_V_OK,"untrusted certificate not rejected");
-                    pass("untrusted certificate rejected before application exchange");
+                if(std::string_view(argv[3])=="--sessions"){
+                    session_flow([&](const std::string& request,int code){
+                        GuestSocket socket(g,uint16_t(n));
+                        return verified_request(socket,argv[2],request,code);
+                    });
+                }else{
+                    {
+                        GuestSocket s(g,uint16_t(n));Tls t(s,argv[2],"localhost");
+                        require(t.handshake()==1&&SSL_get_verify_result(t.ssl.get())==X509_V_OK,"valid TLS");
+                        X509* peer=SSL_get1_peer_certificate(t.ssl.get());
+                        require(peer!=nullptr,"peer certificate absent");X509_free(peer);
+                        require(t.exchange("GET /health HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n",200)=="SOCKET-LAB-OK","health");pass("verified HTTPS response through actual NetDll send/recv/select exports");
+                    }
+                    {
+                        GuestSocket s(g,uint16_t(n));Tls t(s,argv[2],"wrong.invalid");
+                        require(t.handshake()==0&&SSL_get_verify_result(t.ssl.get())==X509_V_ERR_HOSTNAME_MISMATCH,"wrong host not rejected");
+                        pass("wrong hostname rejected before application exchange");
+                    }
+                    {
+                        GuestSocket s(g,uint16_t(n));Tls t(s,argv[3],"localhost");
+                        require(t.handshake()==0&&SSL_get_verify_result(t.ssl.get())!=X509_V_OK,"untrusted certificate not rejected");
+                        pass("untrusted certificate rejected before application exchange");
+                    }
                 }
                 ok=true;
             }catch(const std::exception& e){std::fprintf(stderr,"FAIL TLS: %s\n",e.what());}
