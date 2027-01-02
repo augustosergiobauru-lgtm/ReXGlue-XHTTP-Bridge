@@ -29,3 +29,19 @@ authentication, redirect official traffic or declare UT functionality. Once a
 supported test interface is available, use its documented smoke test end-to-end
 rather than repeating transport tests. No further hardware tests requested
 until the user chooses to execute them.
+
+## Independent public middleware study — 2027-01-02
+
+- Primary source: [EA Open Source](https://gpl.ea.com/) and [EAWebKit release index](https://gpl.ea.com/eawebkit.html). EA lists EAWebKit 13.4.1.0.0 for FIFA 16 on PC, Xbox One and PS4, not Xbox 360. This listing does not identify the title's DirtySDK/Blaze version or authorize an external service.
+- The [standalone DirtySDK mirror](https://github.com/kitsilanosoftware/DirtySDK/blob/master/version.txt) identifies itself as 7.5.3 (June 2009).
+- The [EAWebKit mirror](https://github.com/ychin/EAWebKit) at f8b5c9ba619eb80a2a06a073e2aaa08f039a2954 also declares DIRTYVERS 0x07050300 in its bundled DirtySDKEAWebKit header. Therefore these are not evidence of two distinct SDK versions. The three inspected public headers carry BSD-style redistribution notices; the mirrors are not proof of provenance for any unreviewed files.
+
+| Public header (relative to EAWebKitSupportPackages/DirtySDKEAWebKit/local/core/include/) | Git blob SHA | Role |
+| --- | --- | --- |
+| dirtyvers.h | 600e2bc7fefc93240d96e97a93292c0892bd6477 | Version identity |
+| protohttp.h | 4f37e1ce6a70a9fa29d06bc471965ec37a1f6c17 | Generic HTTP client API, state updates and lifecycle |
+| protossl.h | 2bf733abbf962274830851ee88cb5cbe3c366dfc | Generic encrypted transport API and connection lifecycle |
+
+The public EAWebKit transport handler provides examples of generic HTTP/SSL use. A search for BlazeSDK in that mirror returned no files. No evidence was found of an authorized Blaze service contract for FIFA 16 Xbox 360. The official [FC Community API announcement](https://www.ea.com/pt-br/games/ea-sports-fc/news/pitch-notes-fc26-community-api-update) describes limited account-data access for approved FC 26 partners, not a legacy game-server integration API.
+
+Engineering decision: retain the validated NetDll runtime; do not replace its encryption with an unverified 2009 TLS stack or assume those public headers match the Xbox 360 title ABI. The public headers are a research reference for generic middleware behavior only. No source code from the mirrors is vendored, no title code or service is reconstructed, and no test or runtime behavior is changed. Actual middleware/service integration still requires a compatible authorized interface and test fixture.
