@@ -12,3 +12,5 @@ A passing host test is not proof of Switch guest ABI execution or FIFA use.
 No physical Switch test is requested until host runtime passes. The fixture
 is an experimental build until CI confirms execution; runtime setup and
 thread lifecycle may expose additional SDK dependencies.
+
+The CI job has an outer 45-second timeout for the test and only checks the pinned public SDK source. The real runtime is never loaded with a title image.
