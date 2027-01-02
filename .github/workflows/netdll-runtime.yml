@@ -1,0 +1,44 @@
+name: Execute independent NetDll guest export runtime lab
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - integration/netdll-runtime/**
+      - .github/workflows/netdll-runtime.yml
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Spawnn-7/FIFA-16-nx
+          ref: 8695245484c6520319bf0694491c223954b60bee
+          path: public-port
+          persist-credentials: false
+          sparse-checkout: |
+            sdk
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-18 ninja-build g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxfixes-dev libxss-dev libxtst-dev libx11-xcb-dev libxrender-dev libwayland-dev wayland-protocols libwayland-bin libdecor-0-dev libxkbcommon-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev libibus-1.0-dev libusb-1.0-0-dev libfribidi-dev libthai-dev libjack-dev libsndio-dev
+      - name: Verify SDK pin and prepare public dependencies
+        run: |
+          test "$(git -C public-port rev-parse HEAD)" = 8695245484c6520319bf0694491c223954b60bee
+          test ! -e public-port/app
+          python3 integration/prepare-public-ffmpeg.py public-port linux
+      - name: Build real SDK runtime and loopback export fixture
+        run: |
+          cmake -S integration/netdll-runtime -B runtime-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPUBLIC_SDK_ROOT="$PWD/public-port/sdk" \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14 -mssse3" \
+            -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_OUTPUT_IN_BUILD=ON
+          cmake --build runtime-build --target netdll-runtime --parallel 2
+      - name: Execute actual guest exports in SDK runtime
+        run: timeout 45s runtime-build/netdll-runtime

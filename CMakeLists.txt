@@ -1,7 +1,0 @@
-cmake_minimum_required(VERSION 3.16)
-project(rex_xhttp_bridge LANGUAGES CXX)
-find_package(CURL 7.69 REQUIRED)
-add_library(rex_xhttp_bridge STATIC src/runtime_http.cpp src/xhttp_bridge.cpp)
-target_include_directories(rex_xhttp_bridge PUBLIC include)
-target_compile_features(rex_xhttp_bridge PUBLIC cxx_std_17)
-target_link_libraries(rex_xhttp_bridge PUBLIC CURL::libcurl)
