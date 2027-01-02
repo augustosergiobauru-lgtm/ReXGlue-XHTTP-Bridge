@@ -84,6 +84,8 @@ jobs:
         run: timeout 45s runtime-build/netdll-runtime
       - name: Verify TLS over actual NetDll guest sockets
         run: timeout 65s python3 integration/socket-lab/run_tls.py runtime-build/netdll-tls
+      - name: Exercise SQLite session lifecycle over NetDll guest sockets
+        run: timeout 40s python3 integration/netdll-runtime/sessions/run.py runtime-build/netdll-tls
       - name: Show cache statistics
         if: always()
         run: if command -v ccache >/dev/null; then ccache --show-stats; fi
