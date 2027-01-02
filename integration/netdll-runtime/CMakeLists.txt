@@ -8,3 +8,7 @@ endif()
 add_subdirectory("${PUBLIC_SDK_ROOT}" public-sdk EXCLUDE_FROM_ALL)
 add_executable(netdll-runtime main.cpp)
 target_link_libraries(netdll-runtime PRIVATE rexruntime)
+
+find_package(OpenSSL REQUIRED)
+add_executable(netdll-tls tls.cpp)
+target_link_libraries(netdll-tls PRIVATE rexruntime OpenSSL::SSL OpenSSL::Crypto)
