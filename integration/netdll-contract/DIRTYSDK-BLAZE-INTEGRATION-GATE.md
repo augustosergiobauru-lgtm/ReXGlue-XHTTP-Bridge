@@ -45,3 +45,13 @@ until the user chooses to execute them.
 The public EAWebKit transport handler provides examples of generic HTTP/SSL use. A search for BlazeSDK in that mirror returned no files. No evidence was found of an authorized Blaze service contract for FIFA 16 Xbox 360. The official [FC Community API announcement](https://www.ea.com/pt-br/games/ea-sports-fc/news/pitch-notes-fc26-community-api-update) describes limited account-data access for approved FC 26 partners, not a legacy game-server integration API.
 
 Engineering decision: retain the validated NetDll runtime; do not replace its encryption with an unverified 2009 TLS stack or assume those public headers match the Xbox 360 title ABI. The public headers are a research reference for generic middleware behavior only. No source code from the mirrors is vendored, no title code or service is reconstructed, and no test or runtime behavior is changed. Actual middleware/service integration still requires a compatible authorized interface and test fixture.
+
+## Official archive verification — 2027-01-02
+
+Downloaded the original [EAWebKit 13.4.1.0.0 ZIP](https://gpl.ea.com/packages/EAWebKit_13.4.1.0.0.zip) from the official release index. Verified locally, without executing any binaries or extracting unrelated packages:
+- 40,576,998 bytes; SHA-256 `bf9ce1f181ef5b6bc4393b61eb3b023443709cc49e529f28ebe3ab4abed83411`.
+- ZIP CRC check passed. 11,450 entries; 80 entries with DirtySDK in their paths; zero path names containing Blaze (not an exhaustive content search).
+- DirtySDKEAWebKit/local/version.txt declares version 7.5.3; dirtyvers.h declares 0x07050300.
+- The official archive's protohttp.h, protossl.h and dirtyvers.h have identical Git blob hashes to the inspected ychin/EAWebKit mirror after converting CRLF to LF. This independently verifies the provenance of those three headers.
+- [EA's published EAWebKit 16.3.1.1.0 credits](https://gpl.ea.com/packages/licenses/16.3.1.1.0/3RDPARTYLICENSES.HTML) separately include a BSD-style notice for DirtySDKEAWebKit. This does not imply the availability of Blaze or of the game service.
+- Conclusion: the package officially associated with FIFA 16 on PC/Xbox One/PS4 still bundles the old general-purpose library. It does not establish the Xbox 360 title's ABI, supported service contract or service authorization. No proprietary program or archive is committed and no runtime modification is made.
